@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+:root {
+  --lanos-bg: #000000;
+  --lanos-surface: #121216;
+  --lanos-surface-elevated: #17171d;
+  --lanos-border: #24242c;
+  --lanos-accent: #5848ff;
+  --lanos-accent-hover: #695bff;
+  --lanos-accent-tint: rgba(88, 72, 255, 0.14);
+  --lanos-muted: #7f7f8c;
+  --lanos-danger: #dc4545;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #000000;
+  color: #ffffff;
+  font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+}
+
+/* Sleek dark scrollbars */
+.lanos-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.lanos-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lanos-scroll::-webkit-scrollbar-thumb {
+  background: #262630;
+  border-radius: 9999px;
+}
+
+.lanos-neon-glow {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.72))
+    drop-shadow(0 0 18px rgba(255, 255, 255, 0.25));
+}
+
+.lanos-purple-glow {
+  box-shadow: 0 6px 24px rgba(88, 72, 255, 0.42);
+}
+
+@keyframes lanosPulseSoft {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+.animate-lanos-breathe {
+  animation: lanosPulseSoft 3.8s ease-in-out infinite;
+}
+
+/* PWA safe-area & standalone edge-to-edge behavior */
+.lanos-safe-shell {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (display-mode: standalone) {
+  .lanos-outer-stage {
+    padding: 0 !important;
+    background-color: #000000 !important;
+  }
+  .lanos-app-frame {
+    width: 100% !important;
+    max-width: 480px !important;
+    height: 100dvh !important;
+    border-radius: 0 !important;
+    border-width: 0 !important;
+    box-shadow: none !important;
+  }
+}

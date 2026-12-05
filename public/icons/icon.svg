@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#000000"/>
+  <defs>
+    <radialGradient id="aura" cx="50%" cy="48%" r="44%">
+      <stop offset="0%" stop-color="#5848FF" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#5848FF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#aura)"/>
+  <g transform="translate(124 66) scale(1.88)" filter="url(#glow)" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M66 24C71 12 81 8 92 12C84 18 82 24 83 31"/>
+    <path d="M68 23C74 20 80 21 84 26"/>
+    <path d="M55 47C55 36 62 29 70 29C78 29 85 36 85 47C85 57 78 65 70 65C62 65 55 57 55 47Z"/>
+    <path d="M57 61C34 65 21 78 22 95C23 111 36 121 53 121"/>
+    <path d="M83 61C106 65 119 78 118 95C117 111 103 121 84 121"/>
+    <path d="M42 88C54 83 84 82 99 88"/>
+    <path d="M36 104C52 112 87 112 103 102"/>
+    <path d="M54 96C64 98 78 103 86 111"/>
+    <path d="M56 121C58 134 49 144 49 156C49 167 60 176 69 191C70 176 74 166 80 156C85 147 86 135 83 121"/>
+  </g>
+</svg>

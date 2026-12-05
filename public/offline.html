@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>LANOS — Offline</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        background: #000000;
+        color: #ffffff;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .card {
+        width: 100%;
+        max-width: 360px;
+        background: #121216;
+        border: 1px solid #24242d;
+        border-radius: 24px;
+        padding: 32px 24px;
+        text-align: center;
+      }
+      .logo {
+        width: 68px;
+        height: 68px;
+        border-radius: 18px;
+        margin: 0 auto 18px;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      p {
+        margin: 0 0 22px;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: #8e8e9e;
+      }
+      button {
+        width: 100%;
+        height: 44px;
+        border: none;
+        border-radius: 9999px;
+        background: #5848ff;
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        box-shadow: 0 6px 24px rgba(88, 72, 255, 0.42);
+      }
+      button:active {
+        transform: scale(0.98);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img src="/icons/icon-192.png" alt="LANOS" class="logo" />
+      <h1>You're offline</h1>
+      <p>
+        LANOS needs an internet connection to run AI thinking challenges, exams, and adaptive tutoring. Reconnect and try again.
+      </p>
+      <button type="button" onclick="window.location.reload()">Try again</button>
+    </main>
+  </body>
+</html>
