@@ -54,6 +54,15 @@ export function LandingPage() {
 
   const isDe = lang === "de";
 
+  // Actively upgrade any returning visitor's legacy v1/v2 PWA Service Worker on "/"
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker
+      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
+  }, []);
+
   // Interactive constellation canvas (#net) matching the user's exact visual script
   useEffect(() => {
     const c = canvasRef.current;
@@ -251,7 +260,7 @@ export function LandingPage() {
               EN
             </button>
           </div>
-          <a className="btn ghost sm" href="#warteliste">
+          <a className="btn ghost sm nav-waitlist-btn" href="#warteliste">
             {isDe ? "Warteliste" : "Waitlist"}
           </a>
           <Link className="btn sm" href="/app">

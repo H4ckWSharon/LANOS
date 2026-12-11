@@ -1,12 +1,11 @@
-/* LANOS Progressive Web App Service Worker (v2) */
+/* LANOS Progressive Web App Service Worker (v3 — deploy-safe, zero stale Next.js chunks) */
 
-const CACHE_VERSION = "lanos-pwa-v2";
+const CACHE_VERSION = "lanos-pwa-v3";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const USER_READ_CACHE = `${CACHE_VERSION}-read`;
 
+/* Only precache version-independent static assets — NEVER HTML pages or _next/static chunks */
 const PRECACHE_URLS = [
-  "/",
-  "/app",
   "/offline.html",
   "/manifest.webmanifest",
   "/brand/lanos-mark.png",
@@ -52,6 +51,10 @@ self.addEventListener("message", (event) => {
     self.skipWaiting();
   } else if (type === "CLEAR_USER_CACHE") {
     event.waitUntil(caches.delete(USER_READ_CACHE));
+  } else if (type === "PURGE_ALL_CACHES") {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+    );
   }
 });
 
@@ -62,6 +65,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // CRITICAL: Never intercept Next.js content-hashed JS/CSS chunks or RSC payloads —
+  // Vercel CDN handles immutable chunk caching cleanly and prevents post-deploy ChunkLoadError.
+  if (url.pathname.startsWith("/_next/") || url.searchParams.has("_rsc")) {
+    return;
+  }
+
   // Never cache authentication, verification, waitlist, or GDPR export endpoints
   if (
     url.pathname.startsWith("/api/auth") ||
@@ -71,37 +80,25 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 1. Page navigations: Network-First -> cached route -> /offline.html
+  // 1. Page navigations: Always fresh from network; only show /offline.html when genuinely offline
   if (request.mode === "navigate") {
-    const cacheKey = url.pathname.startsWith("/app") ? "/app" : "/";
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok && (url.pathname === "/" || url.pathname === "/app")) {
-            const copy = response.clone();
-            caches.open(STATIC_CACHE).then((cache) => cache.put(cacheKey, copy));
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cachedPage = await caches.match(cacheKey);
-          if (cachedPage) return cachedPage;
-          const offline = await caches.match("/offline.html");
-          return (
-            offline ||
-            new Response("Offline — please reconnect to use LANOS AI.", {
-              status: 503,
-              headers: { "Content-Type": "text/plain" },
-            })
-          );
-        })
+      fetch(request).catch(async () => {
+        const offline = await caches.match("/offline.html");
+        return (
+          offline ||
+          new Response("Offline — please reconnect to use LANOS AI.", {
+            status: 503,
+            headers: { "Content-Type": "text/plain" },
+          })
+        );
+      })
     );
     return;
   }
 
-  // 2. Static assets (_next/static, icons, brand, manifest): Stale-While-Revalidate
+  // 2. Version-independent brand & PWA icon assets: Cache-First with background refresh
   if (
-    url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
     url.pathname.startsWith("/brand/") ||
     url.pathname === "/manifest.webmanifest"

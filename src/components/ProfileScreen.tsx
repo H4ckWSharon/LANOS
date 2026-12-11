@@ -187,7 +187,7 @@ export function ProfileScreen({
       l.nativeName.toLowerCase().includes(langSearch.toLowerCase())
   );
 
-  const shortClass = student.academicLevel.split("/")[0].trim();
+  const shortClass = (student.academicLevel || "Class 10").split("/")[0].trim();
 
   return (
     <div className="flex-1 flex flex-col min-h-0 relative bg-black">

@@ -28,6 +28,22 @@ export function clearSwUserCache(): void {
     .catch(() => {});
 }
 
+export async function purgeStaleCachesAndReload(): Promise<void> {
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if ("serviceWorker" in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    }
+  } catch {
+    // ignore cleanup failures
+  }
+  window.location.reload();
+}
+
 export function usePwa(): PwaState {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -61,17 +77,41 @@ export function usePwa(): PwaState {
       setIsStandalone(true);
     };
 
+    // Auto-recover ONCE if a returning user hits a stale Next.js chunk after a fresh deploy
+    const handleChunkMismatch = (msg: string) => {
+      if (!/ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module/i.test(msg)) {
+        return;
+      }
+      try {
+        const key = "lanos_chunk_reload_ts";
+        const last = Number(sessionStorage.getItem(key) || "0");
+        if (Date.now() - last > 15000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          void purgeStaleCachesAndReload();
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    const onWindowError = (e: ErrorEvent) => handleChunkMismatch(e.message || "");
+    const onRejection = (e: PromiseRejectionEvent) =>
+      handleChunkMismatch(String(e.reason?.message || e.reason || ""));
+
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
     window.addEventListener("appinstalled", onAppInstalled);
+    window.addEventListener("error", onWindowError);
+    window.addEventListener("unhandledrejection", onRejection);
 
-    // Register Service Worker
+    // Register & actively refresh Service Worker so old v1/v2 caches purge promptly
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
         .then((reg) => {
           setSwRegistered(true);
+          reg.update().catch(() => {});
           if (reg.waiting) setWaitingWorker(reg.waiting);
           reg.addEventListener("updatefound", () => {
             const installing = reg.installing;
@@ -91,6 +131,8 @@ export function usePwa(): PwaState {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       window.removeEventListener("appinstalled", onAppInstalled);
+      window.removeEventListener("error", onWindowError);
+      window.removeEventListener("unhandledrejection", onRejection);
     };
   }, []);
 

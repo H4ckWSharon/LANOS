@@ -901,6 +901,24 @@
   .lanos-landing nav.l-nav ul {
     display: none;
   }
+  .lanos-landing .nav-waitlist-btn {
+    display: none;
+  }
+  .lanos-landing nav.l-nav {
+    padding: 12px 4vw;
+    gap: 10px;
+  }
+  .lanos-landing .wmk img {
+    height: 18px;
+  }
+  .lanos-landing .wmk span {
+    font-size: 13px;
+    letter-spacing: 0.22em;
+  }
+  .lanos-landing .btn.sm {
+    padding: 8px 14px;
+    font-size: 13px;
+  }
   .lanos-landing .hero,
   .lanos-landing .split,
   .lanos-landing .cols,
