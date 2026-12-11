@@ -14,16 +14,18 @@ export async function GET(
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await context.params;
-    const db = getDb();
-    const row = db
-      .prepare("SELECT * FROM study_guides WHERE id = ? AND student_id = ?")
-      .get(id, auth.student.id) as Record<string, unknown> | undefined;
+    const sql = await getDb();
+    const rows = await sql`
+      SELECT * FROM study_guides
+      WHERE id = ${id} AND student_id = ${auth.student.id}
+      LIMIT 1
+    `;
 
-    if (!row) {
+    if (rows.length === 0) {
       return NextResponse.json({ error: "Study guide not found." }, { status: 404 });
     }
 
-    return NextResponse.json({ guide: toStudyGuidePublic(row) });
+    return NextResponse.json({ guide: toStudyGuidePublic(rows[0]) });
   } catch (err) {
     return handleApiError("api_study_get", err);
   }

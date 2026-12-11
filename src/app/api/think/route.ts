@@ -15,14 +15,15 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const db = getDb();
-    const rows = db
-      .prepare(
-        "SELECT * FROM think_sessions WHERE student_id = ? ORDER BY updated_at DESC LIMIT 30"
-      )
-      .all(auth.student.id) as Array<Record<string, unknown>>;
+    const sql = await getDb();
+    const rows = await sql`
+      SELECT * FROM think_sessions
+      WHERE student_id = ${auth.student.id}
+      ORDER BY updated_at DESC
+      LIMIT 30
+    `;
 
-    return NextResponse.json({ sessions: rows.map(toThinkSessionPublic) });
+    return NextResponse.json({ sessions: rows.map((r) => toThinkSessionPublic(r)) });
   } catch (err) {
     return handleApiError("api_think_list", err);
   }
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const rl = enforceRateLimit(`ai:think:${auth.student.id}`, 30, 600_000);
+    const rl = await enforceRateLimit(`ai:think:${auth.student.id}`, 30, 600_000);
     if (rl) return rl;
 
     const body = await req.json();

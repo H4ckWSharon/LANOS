@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Outfit, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
 const inter = Inter({
@@ -9,16 +9,31 @@ const inter = Inter({
   display: "swap",
 });
 
+const outfit = Outfit({
+  subsets: ["latin"],
+  weight: ["200", "300", "400", "500"],
+  variable: "--font-outfit",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
+  variable: "--font-instrument-serif",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  applicationName: "LANOS",
-  title: "LANOS — AI for Human Intelligence",
+  applicationName: "LANOS AI",
+  title: "LANOS AI – Die KI, die dich selbst denken lässt.",
   description:
-    "AI-powered independent thinking, critical reasoning, structured examinations, and guided study platform for students under 20.",
+    "KI für menschliche Intelligenz. Interaktive Denkaufgaben, intelligente Prüfungen und geführte Lernwege für Schülerinnen und Schüler unter 20 Jahren — in allen Sprachen, angepasst an Alter und Klasse.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "LANOS",
+    title: "LANOS AI",
   },
   formatDetection: {
     telephone: false,
@@ -47,7 +62,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} dark`}>
+    <html
+      lang="de"
+      className={`${inter.variable} ${outfit.variable} ${instrumentSerif.variable} dark scroll-smooth`}
+    >
       <body className="bg-[#000000] text-white antialiased selection:bg-[#5848FF]/40 selection:text-white">
         {children}
       </body>

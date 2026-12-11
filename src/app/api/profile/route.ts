@@ -3,17 +3,19 @@ import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { buildStudentProfile, clearCurrentSession } from "@/lib/auth";
 import { handleApiError, requireStudent } from "@/lib/api-helpers";
+import { deriveAgeGroup } from "@/lib/pedagogy";
 
 export const runtime = "nodejs";
 
 const UpdateProfileSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
-  academicLevel: z.string().trim().min(2).max(40).optional(),
+  age: z.coerce.number().int().min(6).max(19).optional(),
+  academicLevel: z.string().trim().min(2).max(60).optional(),
   board: z.string().trim().min(2).max(60).optional(),
-  preferredLanguage: z.string().trim().min(2).max(40).optional(),
+  preferredLanguage: z.string().trim().min(2).max(60).optional(),
+  parentEmail: z.string().trim().email().max(120).optional().or(z.literal("")),
   notificationsEnabled: z.boolean().optional(),
   difficultyLevel: z.enum(["foundation", "standard", "advanced"]).optional(),
-  parentalConsentVerified: z.boolean().optional(),
 });
 
 export async function PATCH(req: Request) {
@@ -31,29 +33,46 @@ export async function PATCH(req: Request) {
     }
 
     const d = parsed.data;
-    const db = getDb();
-    db.prepare(
-      `UPDATE students
-       SET name = COALESCE(?, name),
-           academic_level = COALESCE(?, academic_level),
-           board = COALESCE(?, board),
-           preferred_language = COALESCE(?, preferred_language),
-           notifications_enabled = COALESCE(?, notifications_enabled),
-           difficulty_level = COALESCE(?, difficulty_level),
-           parental_consent_verified = COALESCE(?, parental_consent_verified)
-       WHERE id = ?`
-    ).run(
-      d.name ?? null,
-      d.academicLevel ?? null,
-      d.board ?? null,
-      d.preferredLanguage ?? null,
-      d.notificationsEnabled === undefined ? null : d.notificationsEnabled ? 1 : 0,
-      d.difficultyLevel ?? null,
-      d.parentalConsentVerified === undefined ? null : d.parentalConsentVerified ? 1 : 0,
-      auth.student.id
-    );
+    const sql = await getDb();
 
-    const updated = buildStudentProfile(auth.student.id);
+    const nextAge = d.age ?? auth.student.age;
+    const nextAgeGroup = deriveAgeGroup(nextAge);
+    const nextParentEmail =
+      d.parentEmail !== undefined
+        ? d.parentEmail.trim()
+          ? d.parentEmail.trim().toLowerCase()
+          : null
+        : auth.student.parentEmail;
+
+    // Never allow self-verifying parental consent via PATCH; only update status safely if age changes
+    let nextConsentStatus = auth.student.parentalConsentStatus;
+    let nextConsentVerified = auth.student.parentalConsentVerified;
+    if (nextAge < 16 && nextConsentStatus === "not_required") {
+      nextConsentStatus = "pending";
+      nextConsentVerified = false;
+    } else if (nextAge >= 16 && nextConsentStatus === "pending") {
+      nextConsentStatus = "not_required";
+      nextConsentVerified = true;
+    }
+
+    await sql`
+      UPDATE students
+      SET name = ${d.name ?? auth.student.name},
+          age = ${nextAge},
+          age_group = ${nextAgeGroup},
+          academic_level = ${d.academicLevel ?? auth.student.academicLevel},
+          board = ${d.board ?? auth.student.board},
+          preferred_language = ${d.preferredLanguage ?? auth.student.preferredLanguage},
+          parent_email = ${nextParentEmail},
+          parental_consent_status = ${nextConsentStatus},
+          parental_consent_verified = ${nextConsentVerified},
+          notifications_enabled = ${d.notificationsEnabled ?? auth.student.notificationsEnabled},
+          difficulty_level = ${d.difficultyLevel ?? auth.student.difficultyLevel},
+          updated_at = NOW()
+      WHERE id = ${auth.student.id}
+    `;
+
+    const updated = await buildStudentProfile(auth.student.id);
     return NextResponse.json({ student: updated });
   } catch (err) {
     return handleApiError("api_profile_patch", err);
@@ -72,9 +91,9 @@ export async function DELETE() {
       );
     }
 
-    const db = getDb();
-    db.prepare("DELETE FROM students WHERE id = ?").run(auth.student.id);
+    const sql = await getDb();
     await clearCurrentSession();
+    await sql`DELETE FROM students WHERE id = ${auth.student.id}`;
     return NextResponse.json({ deleted: true });
   } catch (err) {
     return handleApiError("api_profile_delete", err);

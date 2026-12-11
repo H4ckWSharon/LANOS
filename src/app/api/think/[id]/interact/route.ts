@@ -20,7 +20,7 @@ export async function POST(
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const rl = enforceRateLimit(`ai:think-interact:${auth.student.id}`, 60, 600_000);
+    const rl = await enforceRateLimit(`ai:think-interact:${auth.student.id}`, 60, 600_000);
     if (rl) return rl;
 
     const { id } = await context.params;

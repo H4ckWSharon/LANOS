@@ -25,7 +25,7 @@ export async function POST(
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const rl = enforceRateLimit(`ai:study-assess:${auth.student.id}`, 45, 600_000);
+    const rl = await enforceRateLimit(`ai:study-assess:${auth.student.id}`, 45, 600_000);
     if (rl) return rl;
 
     const { id } = await context.params;
@@ -47,7 +47,7 @@ export async function POST(
       return NextResponse.json({ guide });
     }
 
-    const result = CentralOrchestrator.evaluateStudyKnowledgeCheck(
+    const result = await CentralOrchestrator.evaluateStudyKnowledgeCheck(
       auth.student,
       id,
       parsed.data.selectedOption

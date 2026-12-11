@@ -16,19 +16,19 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const db = getDb();
-    const rows = db
-      .prepare(
-        `SELECT id, exam_title, topic, subject, academic_label, total_questions, status,
-                score, percentage, started_at, submitted_at
-         FROM exams WHERE student_id = ? ORDER BY started_at DESC LIMIT 20`
-      )
-      .all(auth.student.id) as Array<Record<string, unknown>>;
+    const sql = await getDb();
+    const rows = await sql`
+      SELECT id, exam_title, topic, subject, academic_label, total_questions, status,
+             score, percentage, started_at, submitted_at
+      FROM exams
+      WHERE student_id = ${auth.student.id}
+      ORDER BY started_at DESC
+      LIMIT 20
+    `;
 
-    // Prefer latest in-progress exam, else latest submitted exam
     const activeRow = rows.find((r) => r.status === "in_progress") ?? rows[0];
     const activeExam = activeRow
-      ? loadExamSessionPublic(String(activeRow.id), auth.student.id)
+      ? await loadExamSessionPublic(String(activeRow.id), auth.student.id)
       : null;
 
     return NextResponse.json({
@@ -41,10 +41,11 @@ export async function GET() {
         academic_label: String(r.academic_label),
         total_questions: Number(r.total_questions),
         status: String(r.status),
-        score: r.score !== null ? Number(r.score) : null,
-        percentage: r.percentage !== null ? Number(r.percentage) : null,
-        started_at: String(r.started_at),
-        submitted_at: r.submitted_at ? String(r.submitted_at) : null,
+        score: r.score !== null && r.score !== undefined ? Number(r.score) : null,
+        percentage:
+          r.percentage !== null && r.percentage !== undefined ? Number(r.percentage) : null,
+        started_at: new Date(String(r.started_at)).toISOString(),
+        submitted_at: r.submitted_at ? new Date(String(r.submitted_at)).toISOString() : null,
       })),
     });
   } catch (err) {
@@ -57,7 +58,7 @@ export async function POST(req: Request) {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const rl = enforceRateLimit(`ai:exam:${auth.student.id}`, 15, 600_000);
+    const rl = await enforceRateLimit(`ai:exam:${auth.student.id}`, 15, 600_000);
     if (rl) return rl;
 
     const body = await req.json();

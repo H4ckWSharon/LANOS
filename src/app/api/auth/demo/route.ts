@@ -1,25 +1,34 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { buildStudentProfile, createSessionForStudent } from "@/lib/auth";
-import { handleApiError } from "@/lib/api-helpers";
+import { enforceRateLimit, getClientIp, handleApiError } from "@/lib/api-helpers";
+import { recordAuthMetric } from "@/lib/logger";
 
-export const runtime = "nodejs";
-
-export async function POST() {
+export async function POST(req: Request) {
   try {
-    const db = getDb();
-    const demo = db
-      .prepare("SELECT id FROM students WHERE email = ?")
-      .get("anjali@lanos.edu") as { id: string } | undefined;
+    const ip = getClientIp(req);
+    const limited = await enforceRateLimit(`auth:demo:${ip}`, 30, 5 * 60_000);
+    if (limited) return limited;
 
-    if (!demo) {
-      return NextResponse.json({ error: "Demo profile unavailable." }, { status: 404 });
+    const sql = await getDb();
+    const rows = await sql`
+      SELECT id FROM students WHERE email = 'anjali@lanos.edu' LIMIT 1
+    `;
+
+    if (rows.length === 0) {
+      return NextResponse.json({ error: "Demo student profile unavailable." }, { status: 500 });
     }
 
-    await createSessionForStudent(demo.id);
-    const student = buildStudentProfile(demo.id);
+    const studentId = String(rows[0].id);
+    await createSessionForStudent(studentId, {
+      userAgent: req.headers.get("user-agent") || undefined,
+      ip,
+    });
+    const student = await buildStudentProfile(studentId);
+    recordAuthMetric("demo", "success");
+
     return NextResponse.json({ student });
   } catch (err) {
-    return handleApiError("api_auth_demo", err);
+    return handleApiError("auth_demo", err);
   }
 }

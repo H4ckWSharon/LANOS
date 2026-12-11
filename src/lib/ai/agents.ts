@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { getDb } from "@/lib/db";
+import { buildLanguageDirective } from "@/lib/languages";
+import { formatCalibrationBlock } from "@/lib/pedagogy";
 import type {
   DifficultyLevel,
   ExamEvaluationReport,
@@ -12,13 +14,10 @@ import type {
 } from "@/lib/types";
 
 /**
- * LANOS 10-AGENT MODULAR INTELLIGENCE SYSTEM
- * ------------------------------------------
- * Rather than wasting 10 sequential LLM round-trips per student click,
- * each of the 10 logical agents owns a distinct domain responsibility
- * (context engineering, prompt strategy, deterministic grading, gap detection,
- * retention modeling, and profile personalisation) and composes seamlessly
- * inside the Central AI Orchestrator.
+ * LANOS 10-AGENT MODULAR INTELLIGENCE SYSTEM (Production v2)
+ * ----------------------------------------------------------
+ * Powered by Gemini 3.1 Flash Lite with exact Age (6-19) & Class/Grade cognitive calibration,
+ * full all-language support (including Auto-detect + RTL), and persistent Neon Postgres memory.
  */
 
 export const LANOS_MANDATORY_RULES = `
@@ -28,39 +27,49 @@ MANDATORY BEHAVIOURAL RULES:
 2. Always encourage independent thinking, logical reasoning, and conceptual understanding.
 3. Encourage the student to explain their reasoning before finalizing answers.
 4. Provide scaffolded conceptual hints before ever revealing solutions.
-5. Adapt language and rigor to the student's academic level (students are under 20 years old).
+5. Strictly calibrate vocabulary, depth, examples, and distractors to the student's EXACT AGE (under 20), CLASS/GRADE, and EDUCATION BOARD.
 6. Identify conceptual misunderstandings and distinguish them from weak reasoning.
-7. Strictly age-appropriate, safe, respectful, and academically accurate content only.
-8. Prioritise deep understanding over rote memorisation.
+7. Strictly age-appropriate, safe, respectful, and 100% academically accurate content only.
+8. Prioritise deep causal understanding over rote memorisation.
 9. Never expose hidden correct answers prematurely in Think or Exam modes.
 10. When teaching a quantitative method that needs worked structure, teach step-by-step reasoning and prompt the student to apply it independently.
 `.trim();
 
 /**
  * AGENT 10 – Personalisation and Progress Agent
- * Aggregates student profile, active knowledge gaps, and adaptive difficulty.
+ * Aggregates student profile, exact age/class calibration, language directive, active gaps, and retention.
  */
 export const Agent10_PersonalisationProgress = {
   name: "Agent10_PersonalisationProgress",
 
-  getLearningContext(student: StudentProfile): {
+  async getLearningContext(
+    student: StudentProfile,
+    rawInput?: string
+  ): Promise<{
     profileSummary: string;
     activeGaps: KnowledgeGapRecord[];
     retentionIndicators: RetentionIndicator[];
     recommendedDifficulty: DifficultyLevel;
-  } {
-    const db = getDb();
+  }> {
+    const sql = await getDb();
 
-    const gapRows = db
-      .prepare(
-        `SELECT id, student_id, subject, topic, concept, gap_type, severity, mistake_count,
-                mastery_score, source_mode, recommended_study_focus, resolved, last_seen_at
-         FROM knowledge_gaps
-         WHERE student_id = ? AND resolved = 0
-         ORDER BY CASE severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, last_seen_at DESC
-         LIMIT 8`
-      )
-      .all(student.id) as Array<Record<string, unknown>>;
+    const [gapRows, retRows] = await Promise.all([
+      sql`
+        SELECT id, student_id, subject, topic, concept, gap_type, severity, mistake_count,
+               mastery_score, source_mode, recommended_study_focus, resolved, last_seen_at
+        FROM knowledge_gaps
+        WHERE student_id = ${student.id} AND resolved = FALSE
+        ORDER BY CASE severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, last_seen_at DESC
+        LIMIT 8
+      `,
+      sql`
+        SELECT subject, topic, correct_count, incorrect_count, repeated_mistakes, retention_score, next_review_at
+        FROM retention_records
+        WHERE student_id = ${student.id}
+        ORDER BY updated_at DESC
+        LIMIT 10
+      `,
+    ]);
 
     const activeGaps: KnowledgeGapRecord[] = gapRows.map((r) => ({
       id: String(r.id),
@@ -75,18 +84,8 @@ export const Agent10_PersonalisationProgress = {
       sourceMode: r.source_mode as LearningMode,
       recommendedStudyFocus: String(r.recommended_study_focus),
       resolved: Boolean(r.resolved),
-      lastSeenAt: String(r.last_seen_at),
+      lastSeenAt: new Date(String(r.last_seen_at)).toISOString(),
     }));
-
-    const retRows = db
-      .prepare(
-        `SELECT subject, topic, correct_count, incorrect_count, repeated_mistakes, retention_score, next_review_at
-         FROM retention_records
-         WHERE student_id = ?
-         ORDER BY updated_at DESC
-         LIMIT 10`
-      )
-      .all(student.id) as Array<Record<string, unknown>>;
 
     const retentionIndicators: RetentionIndicator[] = retRows.map((r) => ({
       subject: String(r.subject),
@@ -95,7 +94,7 @@ export const Agent10_PersonalisationProgress = {
       incorrectCount: Number(r.incorrect_count),
       repeatedMistakes: Number(r.repeated_mistakes),
       retentionScore: Number(r.retention_score),
-      nextReviewAt: String(r.next_review_at),
+      nextReviewAt: new Date(String(r.next_review_at)).toISOString(),
     }));
 
     let recommendedDifficulty: DifficultyLevel = student.difficultyLevel;
@@ -114,12 +113,16 @@ export const Agent10_PersonalisationProgress = {
         ? activeGaps.map((g) => `- ${g.subject} / ${g.concept} (${g.gapType})`).join("\n")
         : "None currently flagged.";
 
+    const calibrationBlock = formatCalibrationBlock(student, recommendedDifficulty);
+    const languageDirective = buildLanguageDirective(student.preferredLanguage, rawInput);
+
     const profileSummary = `
-STUDENT LEARNING PROFILE (from Agent 10):
-- Academic Level: ${student.academicLevel} (${student.board})
-- Age Band: ${student.ageGroup.replace(/_/g, " ")} (student under 20 — keep tone encouraging, clear, and strictly age-appropriate)
-- Preferred Language: ${student.preferredLanguage} (respond primarily in ${student.preferredLanguage}; keep scientific terms clearly explained)
-- Adaptive Difficulty Tier: ${recommendedDifficulty}
+${calibrationBlock}
+
+${languageDirective}
+
+LONGITUDINAL STUDENT PROFILE (Agent 10):
+- Name: ${student.name} | Age: ${student.age} | Class/Grade: ${student.academicLevel} | System: ${student.board}
 - Avg Exam Score: ${student.avgScore}% across ${student.testsTaken} tests | Retention Score: ${student.retentionScore}%
 - Active Knowledge Gaps:
 ${gapListText}
@@ -133,18 +136,18 @@ ${gapListText}
     };
   },
 
-  updateAdaptiveDifficulty(studentId: string, newScorePercent: number): void {
-    const db = getDb();
+  async updateAdaptiveDifficulty(studentId: string, newScorePercent: number): Promise<void> {
+    const sql = await getDb();
     let tier: DifficultyLevel = "standard";
     if (newScorePercent >= 85) tier = "advanced";
     else if (newScorePercent < 55) tier = "foundation";
-    db.prepare("UPDATE students SET difficulty_level = ? WHERE id = ?").run(tier, studentId);
+    await sql`UPDATE students SET difficulty_level = ${tier}, updated_at = NOW() WHERE id = ${studentId}`;
   },
 };
 
 /**
  * AGENT 1 – Student Understanding Agent
- * Parses student input intent, subject framing, and academic scope.
+ * Parses student input intent, subject framing, language, and academic scope.
  */
 export const Agent01_StudentUnderstanding = {
   name: "Agent01_StudentUnderstanding",
@@ -156,8 +159,8 @@ Raw student input: "${rawInput.trim()}"
 Target page mode: ${mode.toUpperCase()}
 Tasks:
 - Interpret whether the input is a question, topic, subject, chapter, concept, problem, statement, or learning objective.
-- Identify the clean Academic Subject (e.g., Physics, Biology, Chemistry, Maths, History, Geography, Computer Science, English) and focused Topic title.
-- Keep everything calibrated strictly to the student's academic level and preferred language.
+- Identify the clean Academic Subject and focused Topic title in the student's target language.
+- Strictly match the exact depth, curriculum expectations, and vocabulary for the student's Age and Class/Grade above!
 `.trim();
   },
 };
@@ -177,17 +180,18 @@ ${LANOS_MANDATORY_RULES}
 ${profileSummary}
 
 THINK PAGE STRICT RULES:
-1. Convert ANY student input (question, topic, concept, calculation, statement) into ONE crisp, thought-provoking 4-option thinking challenge.
+1. Convert ANY student input (question, topic, concept, calculation, statement) into ONE crisp, thought-provoking 4-option thinking challenge calibrated precisely to the student's Age and Class/Grade.
 2. Generate EXACTLY four options with IDs "A", "B", "C", "D".
 3. Exactly ONE option must be scientifically/academically correct and unambiguous.
-4. The other THREE options MUST be plausible, educationally meaningful distractors representing real student misconceptions — NEVER silly, joke, or obviously wrong choices.
+4. The other THREE options MUST be plausible, educationally meaningful distractors representing real misconceptions for THIS exact age/class — NEVER silly, joke, or obviously wrong choices.
 5. Set "reveal_answer": false ALWAYS. NEVER reveal or hint at which letter is correct inside "question", "initial_nudge", or "reasoning_prompt".
 6. Provide "progressive_hints" as an array of 3 escalating conceptual hints (Hint 1 = gentle framing question, Hint 2 = core principle reminder, Hint 3 = narrowing comparison without naming the winning letter).
-7. Output STRICT valid JSON with exact shape:
+7. Every student-visible text field MUST be written in the required target language with crisp, accurate, age-appropriate phrasing!
+8. Output STRICT valid JSON with exact shape:
 {
   "mode": "think",
   "topic": "short clean title",
-  "subject": "single clean subject name e.g. Physics",
+  "subject": "single clean subject name",
   "question": "thought-provoking question converted from student input",
   "options": [
     {"id": "A", "text": "..."},
@@ -208,7 +212,7 @@ THINK PAGE STRICT RULES:
     "D": "diagnostic note for choosing D"
   },
   "progressive_hints": ["hint 1", "hint 2", "hint 3"],
-  "mastery_explanation": "clear conceptual explanation shown ONLY after student masters or completes guided discovery"
+  "mastery_explanation": "clear, high-quality conceptual explanation calibrated to student's age/class, shown ONLY after student masters or completes guided discovery"
 }
 `.trim();
   },
@@ -240,18 +244,20 @@ ${LANOS_MANDATORY_RULES}
 ${params.profileSummary}
 
 STRICT SOCRATIC RULES:
+- Match the EXACT language of the challenge question and the student's target language!
+- Match the student's exact age & class tone (warm & concrete for young learners; sharp & analytical for senior students).
 - If the student chose an INCORRECT option:
   * DO NOT reveal which option is correct!
-  * Gently acknowledge their thinking, probe the hidden assumption behind their choice, and invite them to compare their option with another plausible option OR give a tiny conceptual nudge.
+  * Gently acknowledge their thinking, pinpoint the hidden assumption behind their choice, and invite them to compare their option with another plausible option OR give a tiny conceptual nudge.
   * Ask ONE sharp, encouraging follow-up reasoning question.
-- If the student chose the CORRECT option WITHOUT giving reasoning yet:
-  * DO NOT immediately blurt "Correct! A is right." with full answer — ask them to briefly explain WHY they chose it so they solidify logical ownership!
+- If the student chose the CORRECT option WITHOUT giving sound reasoning yet:
+  * DO NOT immediately blurt that their option is right — ask them to explain WHY they chose it so they build genuine logical ownership!
 - If the student chose the CORRECT option AND provided genuine reasoning:
-  * Affirm their logical reasoning specifically, highlight why their causal chain works, and pose a 1-line deeper transfer question to stretch their thinking!
+  * Affirm their logical reasoning specifically, explain why their causal chain holds, and pose a 1-line deeper transfer question to stretch their thinking!
 
 Return ONLY valid JSON:
 {
-  "feedback": "Socratic response tailored to their choice and reasoning",
+  "feedback": "Socratic response tailored to their choice, age/class, and reasoning",
   "follow_up_question": "one crisp thinking question",
   "compare_options": ["A", "B"] or null,
   "detected_gap_type": "none" | "conceptual_confusion" | "weak_reasoning" | "knowledge_missing",
@@ -281,12 +287,12 @@ ${optionsText}
 
 /**
  * AGENT 4 – Knowledge Gap Detection Agent
- * Persists detected conceptual gaps so Exam -> Study and Think -> Profile connect seamlessly.
+ * Persists detected conceptual gaps in Neon Postgres so Exam -> Study and Think -> Profile connect seamlessly.
  */
 export const Agent04_KnowledgeGapDetection = {
   name: "Agent04_KnowledgeGapDetection",
 
-  recordGap(params: {
+  async recordGap(params: {
     studentId: string;
     subject: string;
     topic: string;
@@ -295,86 +301,83 @@ export const Agent04_KnowledgeGapDetection = {
     severity: "high" | "medium" | "low";
     sourceMode: LearningMode;
     recommendedStudyFocus: string;
-  }): string {
-    const db = getDb();
+  }): Promise<string> {
+    const sql = await getDb();
     const now = new Date().toISOString();
-    const existing = db
-      .prepare(
-        `SELECT id, mistake_count, mastery_score
-         FROM knowledge_gaps
-         WHERE student_id = ? AND lower(concept) = lower(?) AND lower(subject) = lower(?)`
-      )
-      .get(params.studentId, params.concept, params.subject) as
-      | { id: string; mistake_count: number; mastery_score: number }
-      | undefined;
+    const existingRows = await sql`
+      SELECT id, mistake_count, mastery_score
+      FROM knowledge_gaps
+      WHERE student_id = ${params.studentId}
+        AND lower(concept) = lower(${params.concept})
+        AND lower(subject) = lower(${params.subject})
+      LIMIT 1
+    `;
 
-    if (existing) {
+    if (existingRows.length > 0) {
+      const existing = existingRows[0];
       const nextCount = Number(existing.mistake_count) + 1;
       const nextMastery = Math.max(10, Number(existing.mastery_score) - 10);
       const nextSeverity = nextCount >= 3 ? "high" : params.severity;
-      db.prepare(
-        `UPDATE knowledge_gaps
-         SET mistake_count = ?, mastery_score = ?, severity = ?, gap_type = ?,
-             recommended_study_focus = ?, resolved = 0, last_seen_at = ?
-         WHERE id = ?`
-      ).run(
-        nextCount,
-        nextMastery,
-        nextSeverity,
-        params.gapType,
-        params.recommendedStudyFocus,
-        now,
-        existing.id
-      );
-      return existing.id;
+      await sql`
+        UPDATE knowledge_gaps
+        SET mistake_count = ${nextCount},
+            mastery_score = ${nextMastery},
+            severity = ${nextSeverity},
+            gap_type = ${params.gapType},
+            recommended_study_focus = ${params.recommendedStudyFocus},
+            resolved = FALSE,
+            last_seen_at = ${now}
+        WHERE id = ${String(existing.id)}
+      `;
+      return String(existing.id);
     }
 
     const id = crypto.randomUUID();
-    db.prepare(
-      `INSERT INTO knowledge_gaps
+    await sql`
+      INSERT INTO knowledge_gaps
         (id, student_id, subject, topic, concept, gap_type, severity, mistake_count,
          mastery_score, source_mode, recommended_study_focus, resolved, last_seen_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 40, ?, ?, 0, ?)`
-    ).run(
-      id,
-      params.studentId,
-      params.subject,
-      params.topic,
-      params.concept,
-      params.gapType,
-      params.severity,
-      params.sourceMode,
-      params.recommendedStudyFocus,
-      now
-    );
+      VALUES (
+        ${id}, ${params.studentId}, ${params.subject}, ${params.topic}, ${params.concept},
+        ${params.gapType}, ${params.severity}, 1, 40, ${params.sourceMode},
+        ${params.recommendedStudyFocus}, FALSE, ${now}
+      )
+    `;
     return id;
   },
 
-  markGapImproved(studentId: string, conceptOrGapId: string, boost = 35): void {
-    const db = getDb();
+  async markGapImproved(
+    studentId: string,
+    conceptOrGapId: string,
+    boost = 35
+  ): Promise<void> {
+    const sql = await getDb();
     const now = new Date().toISOString();
-    const row = db
-      .prepare(
-        `SELECT id, mastery_score FROM knowledge_gaps
-         WHERE student_id = ? AND (id = ? OR lower(concept) = lower(?) OR lower(topic) = lower(?))
-         LIMIT 1`
-      )
-      .get(studentId, conceptOrGapId, conceptOrGapId, conceptOrGapId) as
-      | { id: string; mastery_score: number }
-      | undefined;
+    const rows = await sql`
+      SELECT id, mastery_score
+      FROM knowledge_gaps
+      WHERE student_id = ${studentId}
+        AND (id = ${conceptOrGapId}
+             OR lower(concept) = lower(${conceptOrGapId})
+             OR lower(topic) = lower(${conceptOrGapId}))
+      LIMIT 1
+    `;
 
-    if (!row) return;
+    if (rows.length === 0) return;
+    const row = rows[0];
     const nextScore = Math.min(100, Number(row.mastery_score) + boost);
-    const resolved = nextScore >= 75 ? 1 : 0;
-    db.prepare(
-      `UPDATE knowledge_gaps SET mastery_score = ?, resolved = ?, last_seen_at = ? WHERE id = ?`
-    ).run(nextScore, resolved, now, row.id);
+    const resolved = nextScore >= 75;
+    await sql`
+      UPDATE knowledge_gaps
+      SET mastery_score = ${nextScore}, resolved = ${resolved}, last_seen_at = ${now}
+      WHERE id = ${String(row.id)}
+    `;
   },
 };
 
 /**
  * AGENT 5 – Personalised Tutor Agent
- * Dynamically simplifies or deepens Study Page content based on live student comprehension.
+ * Dynamically simplifies or deepens Study Page content based on live comprehension.
  */
 export const Agent05_PersonalisedTutor = {
   name: "Agent05_PersonalisedTutor",
@@ -398,8 +401,8 @@ export const Agent05_PersonalisedTutor = {
 
     const strategy =
       params.direction === "simplify"
-        ? "SIMPLIFY: Use everyday analogies, shorter sentences, break ideas into smaller bite-sized logical steps, add a concrete relatable example, and ask a gentler confidence-building guiding question."
-        : "DEEPEN: Introduce richer conceptual connections, edge cases, analytical reasoning, real-world synthesis, and a challenging higher-order guiding question.";
+        ? "SIMPLIFY: Use concrete everyday analogies, shorter sentences, smaller bite-sized logical steps, a relatable example for this student's exact age, and a gentler confidence-building guiding question."
+        : "DEEPEN: Introduce richer causal mechanisms, subtle edge cases, analytical reasoning, real-world synthesis appropriate to the upper boundary of this student's class/grade, and a challenging higher-order guiding question.";
 
     const system = `
 You are LANOS's Personalised Tutor Agent (Agent 5).
@@ -410,6 +413,7 @@ ${params.profileSummary}
 ADAPTATION STRATEGY:
 ${strategy}
 Target difficulty tier: "${targetDifficulty}"
+Write 100% in the same language as the existing study lesson and student language directive!
 
 Output ONLY valid JSON:
 {
@@ -437,7 +441,7 @@ Adapt the lesson with direction: ${params.direction.toUpperCase()}.
 
 /**
  * AGENT 6 – Study Material Generation Agent
- * Builds the 10-part guided discovery learning pathway (NEVER a copy-paste essay answer!).
+ * Builds the 10-part guided discovery learning pathway calibrated to exact age, class, and language.
  */
 export const Agent06_StudyMaterialGeneration = {
   name: "Agent06_StudyMaterialGeneration",
@@ -450,27 +454,27 @@ ${LANOS_MANDATORY_RULES}
 ${profileSummary}
 ${targetedGapFocus ? `\nEXAM-DETECTED KNOWLEDGE GAP TO TARGET DIRECTLY:\n${targetedGapFocus}\n` : ""}
 
-STUDY PAGE MANDATE:
+STUDY PAGE MANDATE (HIGHEST PEDAGOGICAL QUALITY):
 - NEVER write a ready-made copy-and-paste examination answer to the student's question.
-- Instead, construct a complete 10-part GUIDED DISCOVERY STUDY PATHWAY so the student understands every foundational concept and can independently construct their own answer!
+- Instead, construct a complete, vivid, textbook-quality 10-part GUIDED DISCOVERY STUDY PATHWAY calibrated precisely to the student's Age, Class/Grade, Board, and Target Language!
 - All 10 structured components are mandatory:
-  1. introduction (simple, inviting overview of what the topic is about)
-  2. basic_concepts (3–5 foundational building blocks)
-  3. important_terms (4–6 key terms with crystal-clear meanings)
-  4. step_by_step_explanation (4–5 small logical building steps, each with a check_in_thought)
-  5. conceptual_understanding (explains how the pieces connect causally)
-  6. guiding_questions (3–4 open thinking questions that make the student reason)
-  7. examples (2–3 concrete relatable examples showing the concept in action)
-  8. practice_activities (2–3 mini exercises with hints, not full spoilers)
+  1. introduction (clear, inviting overview showing why this topic matters)
+  2. basic_concepts (3–5 crystal-clear foundational building blocks)
+  3. important_terms (4–6 essential terms with precise, age-calibrated meanings)
+  4. step_by_step_explanation (4–5 small logical building steps that progressively build insight, each ending with a sharp check_in_thought)
+  5. conceptual_understanding (explains the deep causal relationship linking the concepts together)
+  6. guiding_questions (3–4 open thinking questions that make the student reason actively)
+  7. examples (2–3 concrete, memorable examples suited to the student's age and daily life)
+  8. practice_activities (2–3 mini exercises with helpful hints, never full spoilers)
   9. self_assessment_prompt (asks the student to explain the concept in their own words or answer their original question independently)
-  10. knowledge_check (1 clean 4-option MCQ with exact A/B/C/D options, 1 correct_answer, explanation, concept)
+  10. knowledge_check (1 unambiguous 4-option MCQ with exact A/B/C/D options, 1 correct_answer, clear explanation, concept)
 
 Return ONLY valid JSON:
 {
   "title": "clean study guide title",
-  "subject": "single subject name e.g. Biology",
+  "subject": "single subject name",
   "topic": "focused topic name",
-  "chapter_label": "e.g. Class 10 · 10 sections",
+  "chapter_label": "e.g. Class 10 · 10 sections (in target language)",
   "introduction": "...",
   "basic_concepts": ["...", "..."],
   "important_terms": [{"term": "...", "meaning": "..."}],
@@ -496,7 +500,7 @@ Return ONLY valid JSON:
 
 /**
  * AGENT 7 – Question Generation Agent
- * Generates complete 10, 15, or 20-question Examinations matching the exact reference schema.
+ * Generates complete 10, 15, or 20-question Examinations calibrated to age, class, board, and language.
  */
 export const Agent07_QuestionGeneration = {
   name: "Agent07_QuestionGeneration",
@@ -509,13 +513,14 @@ ${LANOS_MANDATORY_RULES}
 ${profileSummary}
 
 EXAMINATION GENERATION STRICT RULES:
-1. Generate a complete, academically accurate examination with EXACTLY ${questionCount} multiple-choice questions.
+1. Generate a complete, academically rigorous examination with EXACTLY ${questionCount} distinct multiple-choice questions calibrated strictly to the student's Age, Class/Grade, Board, and Target Language.
 2. Every question MUST have EXACTLY four distinct options keyed "A", "B", "C", "D".
-3. Exactly ONE option must be correct ("correct_answer": "A" | "B" | "C" | "D").
-4. Distribute difficulty progressively across easy, medium, and hard (~35% easy, ~45% medium, ~20% hard) and test distinct sub-concepts within the topic!
+3. Exactly ONE option must be scientifically/academically correct ("correct_answer": "A" | "B" | "C" | "D"). Double-check every numerical calculation, sign convention, and factual claim before outputting!
+4. Distribute difficulty progressively (~35% easy recall/concept, ~45% medium application/mechanism, ~20% hard multi-step reasoning) across diverse sub-concepts — NEVER repeat the same question twice!
 5. Question IDs must be sequential: "Q1", "Q2", ..., "Q${questionCount}".
-6. Each question MUST include a concise "concept" tag and accurate "explanation" (stored securely on server for post-submission review).
-7. Match this EXACT JSON structure:
+6. Each question MUST include a concise "concept" tag and a high-quality "explanation" teaching WHY the answer is correct (stored securely on server for post-submission review).
+7. Write 100% of titles, questions, options, explanations, and concept tags in the required target language!
+8. Match this EXACT JSON structure:
 {
   "exam_title": "Topic Examination",
   "topic": "Clean Topic Name",
@@ -638,11 +643,11 @@ ${LANOS_MANDATORY_RULES}
 
 ${params.profileSummary}
 
-Analyse the student's submitted examination beyond raw marks:
+Analyse the student's submitted examination beyond raw marks, written 100% in the language of the examination and calibrated to the student's exact age & class:
 - Identify concepts clearly understood vs concepts misunderstood.
 - Diagnose whether errors stem from conceptual confusion, weak reasoning, or missing foundational knowledge.
-- Identify which question types (e.g., numerical calculation, conceptual cause-effect, definition recall) caused difficulty.
-- Write a warm, specific, actionable personalised improvement plan directly addressing the student ("You understand..., but you need more practice with...").
+- Identify which question types caused difficulty.
+- Write a warm, specific, actionable personalised improvement plan directly addressing the student.
 - Output ONLY valid JSON:
 {
   "understood_concepts": ["..."],
@@ -687,8 +692,8 @@ You are LANOS's Evaluation & Critical Thinking Agent (Agent 8 + Agent 3) evaluat
 ${LANOS_MANDATORY_RULES}
 ${params.profileSummary}
 
-Evaluate whether the student truly understands the concept in their own words.
-DO NOT just hand them a canned essay to memorize — affirm what they reasoned well, gently point out any missing logical link, and ask ONE crisp guiding question if anything is incomplete!
+Evaluate whether the student truly understands the concept in their own words, replying 100% in the student's language and matching their exact age & class.
+DO NOT hand them a canned essay to memorize — affirm what they reasoned well, gently point out any missing logical link, and ask ONE crisp guiding question if anything is incomplete!
 
 Return ONLY valid JSON:
 {
@@ -713,35 +718,30 @@ Student's Own-Words Explanation: "${params.studentResponse}"
 
 /**
  * AGENT 9 – Learning Retention Agent
- * Tracks repeated mistakes, mastery progression, and spaced-review intervals longitudinally.
+ * Tracks repeated mistakes, mastery progression, and spaced-review intervals in Neon Postgres.
  */
 export const Agent09_LearningRetention = {
   name: "Agent09_LearningRetention",
 
-  recordPerformance(params: {
+  async recordPerformance(params: {
     studentId: string;
     subject: string;
     topic: string;
     correctDelta: number;
     incorrectDelta: number;
-  }): void {
-    const db = getDb();
+  }): Promise<void> {
+    const sql = await getDb();
     const now = new Date();
-    const existing = db
-      .prepare(
-        `SELECT id, correct_count, incorrect_count, repeated_mistakes
-         FROM retention_records
-         WHERE student_id = ? AND lower(subject) = lower(?) AND lower(topic) = lower(?)`
-      )
-      .get(params.studentId, params.subject, params.topic) as
-      | {
-          id: string;
-          correct_count: number;
-          incorrect_count: number;
-          repeated_mistakes: number;
-        }
-      | undefined;
+    const existingRows = await sql`
+      SELECT id, correct_count, incorrect_count, repeated_mistakes
+      FROM retention_records
+      WHERE student_id = ${params.studentId}
+        AND lower(subject) = lower(${params.subject})
+        AND lower(topic) = lower(${params.topic})
+      LIMIT 1
+    `;
 
+    const existing = existingRows[0];
     const prevCorrect = existing ? Number(existing.correct_count) : 0;
     const prevIncorrect = existing ? Number(existing.incorrect_count) : 0;
     const prevRepeated = existing ? Number(existing.repeated_mistakes) : 0;
@@ -758,43 +758,45 @@ export const Agent09_LearningRetention = {
     const penalty = Math.min(20, repeatedMistakes * 3);
     const retentionScore = Math.max(15, Math.min(100, Math.round(rawRatio - penalty)));
 
-    // Spaced repetition interval: higher retention -> longer interval
     const reviewDays = retentionScore >= 85 ? 7 : retentionScore >= 65 ? 3 : 1;
     const nextReviewAt = new Date(now.getTime() + reviewDays * 86400 * 1000).toISOString();
 
     if (existing) {
-      db.prepare(
-        `UPDATE retention_records
-         SET correct_count = ?, incorrect_count = ?, repeated_mistakes = ?,
-             retention_score = ?, next_review_at = ?, updated_at = ?
-         WHERE id = ?`
-      ).run(
-        correctCount,
-        incorrectCount,
-        repeatedMistakes,
-        retentionScore,
-        nextReviewAt,
-        now.toISOString(),
-        existing.id
-      );
+      await sql`
+        UPDATE retention_records
+        SET correct_count = ${correctCount},
+            incorrect_count = ${incorrectCount},
+            repeated_mistakes = ${repeatedMistakes},
+            retention_score = ${retentionScore},
+            next_review_at = ${nextReviewAt},
+            updated_at = ${now.toISOString()}
+        WHERE id = ${String(existing.id)}
+      `;
     } else {
-      db.prepare(
-        `INSERT INTO retention_records
+      await sql`
+        INSERT INTO retention_records
           (id, student_id, subject, topic, correct_count, incorrect_count, repeated_mistakes,
            retention_score, next_review_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        crypto.randomUUID(),
-        params.studentId,
-        params.subject,
-        params.topic,
-        correctCount,
-        incorrectCount,
-        repeatedMistakes,
-        retentionScore,
-        nextReviewAt,
-        now.toISOString()
-      );
+        VALUES (
+          ${crypto.randomUUID()},
+          ${params.studentId},
+          ${params.subject},
+          ${params.topic},
+          ${correctCount},
+          ${incorrectCount},
+          ${repeatedMistakes},
+          ${retentionScore},
+          ${nextReviewAt},
+          ${now.toISOString()}
+        )
+        ON CONFLICT (student_id, subject, topic) DO UPDATE SET
+          correct_count = EXCLUDED.correct_count,
+          incorrect_count = EXCLUDED.incorrect_count,
+          repeated_mistakes = EXCLUDED.repeated_mistakes,
+          retention_score = EXCLUDED.retention_score,
+          next_review_at = EXCLUDED.next_review_at,
+          updated_at = EXCLUDED.updated_at
+      `;
     }
   },
 };

@@ -4,6 +4,14 @@ import { checkRateLimit } from "./rate-limit";
 import { logServerEvent } from "./logger";
 import type { StudentProfile } from "./types";
 
+export function getClientIp(req: Request): string {
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0].trim();
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp) return realIp.trim();
+  return "127.0.0.1";
+}
+
 export async function requireStudent(): Promise<
   { student: StudentProfile; errorResponse: null } | { student: null; errorResponse: NextResponse }
 > {
@@ -20,12 +28,12 @@ export async function requireStudent(): Promise<
   return { student, errorResponse: null };
 }
 
-export function enforceRateLimit(
+export async function enforceRateLimit(
   bucketKey: string,
   maxRequests: number,
   windowMs: number
-): NextResponse | null {
-  const rl = checkRateLimit(bucketKey, maxRequests, windowMs);
+): Promise<NextResponse | null> {
+  const rl = await checkRateLimit(bucketKey, maxRequests, windowMs);
   if (!rl.allowed) {
     return NextResponse.json(
       {

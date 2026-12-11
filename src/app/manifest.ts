@@ -2,12 +2,12 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    id: "/",
-    name: "LANOS — AI for Human Intelligence",
-    short_name: "LANOS",
+    id: "/app",
+    name: "LANOS AI — AI for Human Intelligence",
+    short_name: "LANOS AI",
     description:
-      "AI-powered independent thinking, critical reasoning, structured examinations, and guided study platform for students under 20.",
-    start_url: "/",
+      "AI-powered independent thinking, critical reasoning, structured examinations, and guided study platform for students under 20 in all languages.",
+    start_url: "/app",
     scope: "/",
     display: "standalone",
     display_override: ["standalone", "minimal-ui"],
@@ -46,21 +46,21 @@ export default function manifest(): MetadataRoute.Manifest {
         name: "Think Challenge",
         short_name: "Think",
         description: "Start a 4-option independent thinking challenge",
-        url: "/?tab=think",
+        url: "/app?tab=think",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
       },
       {
         name: "Exam Mode",
         short_name: "Exam",
         description: "Generate a 10, 15, or 20-question AI examination",
-        url: "/?tab=exam",
+        url: "/app?tab=exam",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
       },
       {
         name: "Study Notes",
         short_name: "Study",
         description: "Open your 10-step guided study guides",
-        url: "/?tab=study",
+        url: "/app?tab=study",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
       },
     ],

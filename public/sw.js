@@ -1,13 +1,17 @@
-/* LANOS Progressive Web App Service Worker (v1) */
+/* LANOS Progressive Web App Service Worker (v2) */
 
-const CACHE_VERSION = "lanos-pwa-v1";
+const CACHE_VERSION = "lanos-pwa-v2";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const USER_READ_CACHE = `${CACHE_VERSION}-read`;
 
 const PRECACHE_URLS = [
   "/",
+  "/app",
   "/offline.html",
   "/manifest.webmanifest",
+  "/brand/lanos-mark.png",
+  "/brand/lanos-wordmark.png",
+  "/brand/lanos-final-bg.jpg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-maskable-192.png",
@@ -47,7 +51,6 @@ self.addEventListener("message", (event) => {
   if (type === "SKIP_WAITING") {
     self.skipWaiting();
   } else if (type === "CLEAR_USER_CACHE") {
-    // Student privacy protection on shared devices: purge all cached API reads on logout
     event.waitUntil(caches.delete(USER_READ_CACHE));
   }
 });
@@ -59,29 +62,34 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache authentication or GDPR data export endpoints
-  if (url.pathname.startsWith("/api/auth") || url.pathname.startsWith("/api/profile")) {
+  // Never cache authentication, verification, waitlist, or GDPR export endpoints
+  if (
+    url.pathname.startsWith("/api/auth") ||
+    url.pathname.startsWith("/api/profile") ||
+    url.pathname.startsWith("/api/waitlist")
+  ) {
     return;
   }
 
-  // 1. Page navigations: Network-First -> cached app shell -> /offline.html
+  // 1. Page navigations: Network-First -> cached route -> /offline.html
   if (request.mode === "navigate") {
+    const cacheKey = url.pathname.startsWith("/app") ? "/app" : "/";
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && (url.pathname === "/" || url.pathname === "/app")) {
             const copy = response.clone();
-            caches.open(STATIC_CACHE).then((cache) => cache.put("/", copy));
+            caches.open(STATIC_CACHE).then((cache) => cache.put(cacheKey, copy));
           }
           return response;
         })
         .catch(async () => {
-          const cachedRoot = await caches.match("/");
-          if (cachedRoot) return cachedRoot;
+          const cachedPage = await caches.match(cacheKey);
+          if (cachedPage) return cachedPage;
           const offline = await caches.match("/offline.html");
           return (
             offline ||
-            new Response("Offline — please reconnect to use LANOS.", {
+            new Response("Offline — please reconnect to use LANOS AI.", {
               status: 503,
               headers: { "Content-Type": "text/plain" },
             })
@@ -91,10 +99,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 2. Static assets (_next/static, icons, manifest): Stale-While-Revalidate
+  // 2. Static assets (_next/static, icons, brand, manifest): Stale-While-Revalidate
   if (
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
+    url.pathname.startsWith("/brand/") ||
     url.pathname === "/manifest.webmanifest"
   ) {
     event.respondWith(
@@ -112,7 +121,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 3. Safe read-only GET API responses (Study guides, History, Think, Exam views): Network-First with offline fallback
+  // 3. Safe read-only GET API responses: Network-First with offline fallback
   if (SAFE_OFFLINE_READ_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
     event.respondWith(
       fetch(request)

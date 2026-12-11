@@ -1,5 +1,5 @@
-import { LanosApp } from "@/components/LanosApp";
+import { LandingPage } from "@/components/LandingPage";
 
 export default function HomePage() {
-  return <LanosApp />;
+  return <LandingPage />;
 }

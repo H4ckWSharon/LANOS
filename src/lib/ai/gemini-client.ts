@@ -7,6 +7,7 @@ export interface GeminiCallOptions<T> {
   schema: z.ZodType<T>;
   temperature?: number;
   maxOutputTokens?: number;
+  thinkingLevel?: "minimal" | "low" | "medium";
   thinkingBudget?: number;
   label: string;
 }
@@ -41,6 +42,7 @@ async function rawGenerateJson(
   userPrompt: string,
   temperature: number,
   maxOutputTokens: number,
+  thinkingLevel: "minimal" | "low" | "medium",
   thinkingBudget: number
 ): Promise<{ text: string; tokensIn: number; tokensOut: number }> {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -54,7 +56,7 @@ async function rawGenerateJson(
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const thinkingConfig = model.startsWith("gemini-3")
-    ? { thinkingLevel: "minimal" }
+    ? { thinkingLevel }
     : { thinkingBudget };
 
   const body = {
@@ -77,7 +79,7 @@ async function rawGenerateJson(
   };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 55000);
+  const timeout = setTimeout(() => controller.abort(), 58000);
 
   try {
     const res = await fetch(url, {
@@ -132,8 +134,8 @@ async function rawGenerateJson(
 }
 
 /**
- * Calls Gemini 2.5 Flash in strict JSON mode and validates against a Zod schema.
- * Automatically performs 1 structured repair retry if validation fails.
+ * Calls Gemini 3.1 Flash Lite in strict JSON mode with Zod validation and
+ * automatic 1-attempt structured repair retry on schema mismatch.
  */
 export async function generateStructuredJson<T>(
   opts: GeminiCallOptions<T>
@@ -148,8 +150,9 @@ export async function generateStructuredJson<T>(
     const result = await rawGenerateJson(
       opts.systemInstruction,
       prompt,
-      opts.temperature ?? 0.45,
+      opts.temperature ?? 0.4,
       opts.maxOutputTokens ?? 4096,
+      attempt === 2 ? "minimal" : opts.thinkingLevel ?? "low",
       opts.thinkingBudget ?? 0
     );
     totalIn += result.tokensIn;

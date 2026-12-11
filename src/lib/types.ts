@@ -2,7 +2,8 @@ export type LearningMode = "think" | "exam" | "study";
 export type OptionId = "A" | "B" | "C" | "D";
 export type DifficultyLevel = "foundation" | "standard" | "advanced";
 export type QuestionDifficulty = "easy" | "medium" | "hard";
-export type UserRole = "student" | "parent" | "admin";
+export type UserRole = "student" | "parent" | "teacher" | "admin";
+export type ParentalConsentStatus = "not_required" | "pending" | "verified";
 
 export interface StudentProfile {
   id: string;
@@ -10,11 +11,15 @@ export interface StudentProfile {
   email: string;
   initials: string;
   role: UserRole;
-  academicLevel: string; // e.g., "Class 10"
-  board: string; // e.g., "SCERT Kerala", "CBSE", "ICSE"
+  age: number; // Exact student age (6-19)
+  academicLevel: string; // e.g., "Class 10", "Klasse 9 (Gymnasium)", "Grade 6"
+  board: string; // e.g., "CBSE", "SCERT Kerala", "German Gymnasium", "IB"
   ageGroup: "under_13" | "13_to_15" | "16_to_19";
+  emailVerified: boolean;
+  parentEmail: string | null;
+  parentalConsentStatus: ParentalConsentStatus;
   parentalConsentVerified: boolean;
-  preferredLanguage: string;
+  preferredLanguage: string; // "Auto" or any world language e.g. "Deutsch", "English", "മലയാളം (Malayalam)"
   notificationsEnabled: boolean;
   difficultyLevel: DifficultyLevel;
   streakDays: number;
@@ -24,6 +29,15 @@ export interface StudentProfile {
   subjectsStudied: string[];
   topicsAttempted: string[];
   createdAt: string;
+}
+
+export interface ActiveSessionInfo {
+  id: string;
+  userAgent: string;
+  lastSeenAt: string;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
 }
 
 export interface ThinkOption {
@@ -89,7 +103,7 @@ export interface ThinkChallengeProtected {
 }
 
 /**
- * Matches the supplied Exam JSON Schema reference images exactly for protected server storage.
+ * Matches the supplied Exam JSON Schema reference images for protected server storage.
  */
 export interface ExamQuestionProtected {
   question_id: string;

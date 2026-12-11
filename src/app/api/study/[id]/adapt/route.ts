@@ -17,7 +17,7 @@ export async function POST(
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const rl = enforceRateLimit(`ai:study-adapt:${auth.student.id}`, 30, 600_000);
+    const rl = await enforceRateLimit(`ai:study-adapt:${auth.student.id}`, 30, 600_000);
     if (rl) return rl;
 
     const { id } = await context.params;

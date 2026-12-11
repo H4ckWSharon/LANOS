@@ -12,33 +12,31 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const db = getDb();
+    const sql = await getDb();
     const id = auth.student.id;
 
-    const thinkSessions = db
-      .prepare(
-        "SELECT id, topic, subject, question, attempts_count, solved, created_at FROM think_sessions WHERE student_id = ?"
-      )
-      .all(id);
-    const exams = db
-      .prepare(
-        "SELECT id, exam_title, topic, subject, total_questions, status, score, percentage, started_at, submitted_at FROM exams WHERE student_id = ?"
-      )
-      .all(id);
-    const studyGuides = db
-      .prepare(
-        "SELECT id, title, topic, subject, difficulty_level, knowledge_check_passed, created_at FROM study_guides WHERE student_id = ?"
-      )
-      .all(id);
-    const knowledgeGaps = db
-      .prepare(
-        "SELECT subject, topic, concept, gap_type, severity, mastery_score, resolved, last_seen_at FROM knowledge_gaps WHERE student_id = ?"
-      )
-      .all(id);
+    const [thinkSessions, exams, studyGuides, knowledgeGaps] = await Promise.all([
+      sql`
+        SELECT id, topic, subject, question, attempts_count, solved, created_at
+        FROM think_sessions WHERE student_id = ${id} ORDER BY created_at DESC
+      `,
+      sql`
+        SELECT id, exam_title, topic, subject, total_questions, status, score, percentage, started_at, submitted_at
+        FROM exams WHERE student_id = ${id} ORDER BY started_at DESC
+      `,
+      sql`
+        SELECT id, title, topic, subject, difficulty_level, knowledge_check_passed, created_at
+        FROM study_guides WHERE student_id = ${id} ORDER BY created_at DESC
+      `,
+      sql`
+        SELECT subject, topic, concept, gap_type, severity, mastery_score, resolved, last_seen_at
+        FROM knowledge_gaps WHERE student_id = ${id} ORDER BY last_seen_at DESC
+      `,
+    ]);
 
     const payload = {
       exportedAt: new Date().toISOString(),
-      platform: "LANOS v1.0",
+      platform: "LANOS v2.0",
       studentProfile: auth.student,
       thinkSessions,
       exams,

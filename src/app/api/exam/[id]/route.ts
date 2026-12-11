@@ -20,7 +20,7 @@ export async function GET(
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await context.params;
-    const exam = loadExamSessionPublic(id, auth.student.id);
+    const exam = await loadExamSessionPublic(id, auth.student.id);
     if (!exam) {
       return NextResponse.json({ error: "Examination not found." }, { status: 404 });
     }
@@ -45,23 +45,23 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid answers draft." }, { status: 400 });
     }
 
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT status FROM exams WHERE id = ? AND student_id = ?")
-      .get(id, auth.student.id) as { status: string } | undefined;
+    const sql = await getDb();
+    const existing = await sql`
+      SELECT status FROM exams WHERE id = ${id} AND student_id = ${auth.student.id} LIMIT 1
+    `;
 
-    if (!existing) {
+    if (existing.length === 0) {
       return NextResponse.json({ error: "Examination not found." }, { status: 404 });
     }
-    if (existing.status === "submitted") {
+    if (existing[0].status === "submitted") {
       return NextResponse.json({ error: "Exam already submitted." }, { status: 400 });
     }
 
-    db.prepare("UPDATE exams SET answers_json = ? WHERE id = ? AND student_id = ?").run(
-      JSON.stringify(parsed.data.answers),
-      id,
-      auth.student.id
-    );
+    await sql`
+      UPDATE exams
+      SET answers_json = ${JSON.stringify(parsed.data.answers)}::jsonb
+      WHERE id = ${id} AND student_id = ${auth.student.id}
+    `;
 
     return NextResponse.json({ ok: true });
   } catch (err) {

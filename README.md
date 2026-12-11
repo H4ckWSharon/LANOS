@@ -1,29 +1,32 @@
-# LANOS — AI for Human Intelligence
+# LANOS AI — AI for Human Intelligence
 
-**LANOS** is an AI-powered independent thinking, critical reasoning, examination, and guided-study Progressive Web App (PWA) built for students under 20.
+> **Do not think for the student. Teach the student how to think.**
 
-> **Core Philosophy**: *Do not think for the student. Teach the student how to think.*
+LANOS AI is a production-grade, independent-thinking and critical-reasoning learning platform built for students under 20 years of age — available in **all world languages** and cognitively calibrated to each student's **exact age (6–19), school class/grade, and curriculum board**.
 
-## Core Pages
+## Architecture (Production v2.0)
 
-1. **Think Page (`Home`)** — Converts any question, topic, or concept into a 4-option thinking challenge with a server-hidden answer key, Socratic reasoning evaluation, and 3 progressive hints (never behaves like a copy-paste chatbot).
-2. **Exam Page** — Generates 10, 15, or 20-question MCQs with hidden answer keys, live countdown timer, question navigation grid, deterministic scoring, cognitive mistake analysis, knowledge-gap detection, and direct links to the Study Page.
-3. **Study Page (`Notes`)** — Generates 10-section guided discovery study pathways (Introduction, Basic Concepts, Important Terms, Step-by-Step Explanation, Conceptual Understanding, Guiding Questions, Examples, Practice Activities, Own-Words Self-Assessment, and Knowledge Check) with an Adaptive Tutor (`Simplify` / `Go deeper`).
-4. **History & Profile** — Unified searchable timeline, streak/test/retention metrics, editable academic preferences, under-13 parental consent protection, GDPR JSON data export/deletion, and PWA installation.
+- **Homepage (`/`)**: Editorial dark-luxury LANOS AI landing page (`Outfit` + `Instrument Serif`, interactive constellation canvas, live typing prompt, interactive Physics THINK demo, `DE | EN` toggle, and Postgres-backed `#warteliste` waitlist).
+- **Learning Workspace PWA (`/app`)**: Pure OLED 5-screen Progressive Web App (`Think`, `History`, `Exam`, `Study`, `Profile`) with offline caching (`/sw.js`), install prompts, home-screen shortcuts, and automatic RTL layout support.
+- **10-Agent Modular AI Engine (`gemini-3.1-flash-lite`)**:
+  - **THINK**: 4-option hidden-answer thinking challenges, progressive Socratic coaching, misconception diagnostics, and anti-leak sanitization.
+  - **EXAM**: 10, 15, or 20-question exams with hidden server-side answer keys, deterministic grading, cognitive root-cause analysis, and automatic Exam → Study knowledge gap linking.
+  - **STUDY**: 10-step guided discovery pathways (never copy-paste essays), live `Simplify` / `Go Deeper` tutor adaptation, own-words self-assessment, and knowledge check.
+- **Production Infrastructure (EU Frankfurt `fra1`)**:
+  - **Neon Serverless PostgreSQL (`@neondatabase/serverless`)**: Persistent accounts, revocable multi-device sessions, single-use auth tokens, waitlist entries, learning sessions, knowledge gaps, retention schedules, and AI telemetry.
+  - **Upstash Redis (`@upstash/redis` + `@upstash/ratelimit`)**: Distributed sliding-window rate limiting and short-lived session read caching.
+  - **Minor Safety & GDPR**: Verifiable under-16 parental/guardian consent links (`/verify`), email verification, password reset & change, brute-force account lockout, Edge CSRF Origin verification (`src/middleware.ts`), GDPR JSON export (`/api/profile/export`), and account deletion.
 
-## Architecture
-
-- **Frontend**: Next.js 15 (App Router, TypeScript), React 19, Tailwind CSS v4, installable PWA (`/manifest.webmanifest` + `/sw.js`).
-- **AI Engine**: 10-agent modular intelligence layer + Central AI Orchestrator (`src/lib/ai/`) powered by `gemini-3.1-flash-lite` with strict Zod structured-output validation and answer-leak protection.
-- **Database & Auth**: Node 24 native SQLite (`node:sqlite`), `scrypt` password hashing, HMAC-signed `HttpOnly` cookies, and per-student data isolation. *(MVP uses local/ephemeral SQLite; planned production upgrade: Postgres + Redis.)*
-
-## Local Setup
+## Setup
 
 ```bash
-cp .env.example .env.local
-# Fill in GEMINI_API_KEY and LANOS_SESSION_SECRET in .env.local
 npm install
+cp .env.example .env.local
+# Populate GEMINI_API_KEY, DATABASE_URL, KV_REST_API_URL, KV_REST_API_TOKEN, LANOS_SESSION_SECRET
+npm run db:migrate
 npm run dev
 ```
 
-Open `http://localhost:3000` and click **Continue as Demo Student** (or create a student account).
+- Homepage: `http://localhost:3000/`
+- App Workspace: `http://localhost:3000/app`
+- Security Verification Portal: `http://localhost:3000/verify`

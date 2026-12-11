@@ -17,17 +17,19 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const db = getDb();
-    const rows = db
-      .prepare(
-        "SELECT * FROM study_guides WHERE student_id = ? ORDER BY updated_at DESC LIMIT 40"
-      )
-      .all(auth.student.id) as Array<Record<string, unknown>>;
-
-    const ctx = Agent10_PersonalisationProgress.getLearningContext(auth.student);
+    const sql = await getDb();
+    const [rows, ctx] = await Promise.all([
+      sql`
+        SELECT * FROM study_guides
+        WHERE student_id = ${auth.student.id}
+        ORDER BY updated_at DESC
+        LIMIT 40
+      `,
+      Agent10_PersonalisationProgress.getLearningContext(auth.student),
+    ]);
 
     return NextResponse.json({
-      guides: rows.map(toStudyGuidePublic),
+      guides: rows.map((r) => toStudyGuidePublic(r)),
       knowledgeGaps: ctx.activeGaps,
     });
   } catch (err) {
@@ -40,7 +42,7 @@ export async function POST(req: Request) {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const rl = enforceRateLimit(`ai:study:${auth.student.id}`, 25, 600_000);
+    const rl = await enforceRateLimit(`ai:study:${auth.student.id}`, 25, 600_000);
     if (rl) return rl;
 
     const body = await req.json();
