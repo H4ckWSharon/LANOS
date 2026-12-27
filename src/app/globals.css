@@ -1,6 +1,9 @@
 @import "tailwindcss";
 
 :root {
+  --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  --font-outfit: "Outfit", system-ui, sans-serif;
+  --font-instrument-serif: "Instrument Serif", Georgia, serif;
   --lanos-bg: #000000;
   --lanos-surface: #121216;
   --lanos-surface-elevated: #17171d;

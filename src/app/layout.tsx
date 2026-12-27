@@ -1,28 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Outfit, Instrument_Serif } from "next/font/google";
 import "./globals.css";
-
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-inter",
-  display: "swap",
-});
-
-const outfit = Outfit({
-  subsets: ["latin"],
-  weight: ["200", "300", "400", "500"],
-  variable: "--font-outfit",
-  display: "swap",
-});
-
-const instrumentSerif = Instrument_Serif({
-  subsets: ["latin"],
-  weight: ["400"],
-  style: ["normal", "italic"],
-  variable: "--font-instrument-serif",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   applicationName: "LANOS AI",
@@ -62,10 +39,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="de"
-      className={`${inter.variable} ${outfit.variable} ${instrumentSerif.variable} dark scroll-smooth`}
-    >
+    <html lang="de" className="dark scroll-smooth">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Outfit:wght@200;300;400;500&display=swap"
+          rel="stylesheet"
+        />
+      </head>
       <body className="bg-[#000000] text-white antialiased selection:bg-[#5848FF]/40 selection:text-white">
         {children}
       </body>
