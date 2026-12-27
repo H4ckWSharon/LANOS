@@ -1,59 +1,52 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDb } from "@/lib/db";
-import {
-  getCurrentTokenHash,
-  hashPassword,
-  revokeAllSessionsForStudent,
-  validatePasswordStrength,
-  verifyPassword,
-} from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { validatePasswordStrength } from "@/lib/auth";
 import { enforceRateLimit, handleApiError, requireStudent } from "@/lib/api-helpers";
+import { recordAuthMetric } from "@/lib/logger";
 
-const Schema = z.object({
-  currentPassword: z.string().min(1),
-  newPassword: z.string().min(8).max(100),
+export const runtime = "nodejs";
+
+const ChangePasswordSchema = z.object({
+  newPassword: z.string().min(8).max(128),
 });
 
 export async function POST(req: Request) {
   try {
-    const { student, errorResponse } = await requireStudent();
-    if (errorResponse) return errorResponse;
+    const auth = await requireStudent();
+    if (auth.errorResponse) return auth.errorResponse;
 
-    const limited = await enforceRateLimit(`auth:change-pw:${student.id}`, 8, 15 * 60_000);
+    const limited = await enforceRateLimit(`change-pw:${auth.student.id}`, 8, 15 * 60_000);
     if (limited) return limited;
 
     const body = await req.json();
-    const parsed = Schema.safeParse(body);
+    const parsed = ChangePasswordSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Please fill in current and new passwords." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Please provide a strong new password (at least 8 characters)." },
+        { status: 400 }
+      );
     }
 
-    const pwErr = validatePasswordStrength(parsed.data.newPassword);
-    if (pwErr) {
-      return NextResponse.json({ error: pwErr }, { status: 400 });
+    const pwError = validatePasswordStrength(parsed.data.newPassword);
+    if (pwError) {
+      return NextResponse.json({ error: pwError }, { status: 400 });
     }
 
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT password_hash FROM students WHERE id = ${student.id} LIMIT 1
-    `;
-    if (rows.length === 0 || !verifyPassword(parsed.data.currentPassword, String(rows[0].password_hash))) {
-      return NextResponse.json({ error: "Current password is incorrect." }, { status: 401 });
+    const supabase = await createClient();
+    const { error } = await supabase.auth.updateUser({
+      password: parsed.data.newPassword,
+    });
+
+    if (error) {
+      recordAuthMetric("password_reset", "failure");
+      return NextResponse.json({ error: error.message }, { status: 400 });
     }
 
-    await sql`
-      UPDATE students
-      SET password_hash = ${hashPassword(parsed.data.newPassword)}, updated_at = NOW()
-      WHERE id = ${student.id}
-    `;
-
-    const currentHash = await getCurrentTokenHash();
-    await revokeAllSessionsForStudent(student.id, currentHash ?? undefined);
-
+    recordAuthMetric("password_reset", "success");
     return NextResponse.json({
       ok: true,
-      message: "Password updated and other devices signed out.",
+      message: "Password updated securely.",
     });
   } catch (err) {
     return handleApiError("auth_change_password", err);

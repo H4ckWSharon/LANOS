@@ -1,20 +1,22 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Loader2, WifiOff, Download, RefreshCw, X, ShieldCheck } from "lucide-react";
+import { Loader2, WifiOff, Download, RefreshCw, X, CheckCircle2 } from "lucide-react";
 import { TopNav, type ActiveTab } from "./TopNav";
-import { AuthGate, type RegistrationVerificationInfo } from "./AuthGate";
+import { AuthGate, OnboardingCalibration } from "./AuthGate";
 import { ThinkScreen } from "./ThinkScreen";
 import { HistoryScreen } from "./HistoryScreen";
 import { ExamScreen } from "./ExamScreen";
 import { StudyScreen } from "./StudyScreen";
 import { ProfileScreen } from "./ProfileScreen";
+import { createClient } from "@/lib/supabase/client";
 import { clearSwUserCache, usePwa } from "@/lib/pwa";
 import { isRtlLanguage } from "@/lib/languages";
 import type {
   ExamSessionPublic,
   HistoryItem,
   KnowledgeGapRecord,
+  LearningMode,
   StudentProfile,
   StudyGuidePublic,
   ThinkSessionPublic,
@@ -25,23 +27,15 @@ export function LanosApp() {
   const [installDismissed, setInstallDismissed] = useState(false);
   const [booting, setBooting] = useState(true);
   const [student, setStudent] = useState<StudentProfile | null>(null);
-  const [verificationBanner, setVerificationBanner] =
-    useState<RegistrationVerificationInfo | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [verifiedToast, setVerifiedToast] = useState(false);
   const [knowledgeGaps, setKnowledgeGaps] = useState<KnowledgeGapRecord[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>("think");
   const [refreshKey, setRefreshKey] = useState(0);
 
-  // Support PWA Home Screen Shortcuts (/app?tab=think|exam|study|history|profile)
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const param = new URLSearchParams(window.location.search).get("tab");
-    if (param && ["history", "think", "exam", "study", "profile"].includes(param)) {
-      setActiveTab(param as ActiveTab);
-    }
-  }, []);
-
   // Active working sessions per page
   const [activeThink, setActiveThink] = useState<ThinkSessionPublic | null>(null);
+  const [isTempThinkMode, setIsTempThinkMode] = useState(false);
   const [activeExam, setActiveExam] = useState<ExamSessionPublic | null>(null);
   const [activeStudy, setActiveStudy] = useState<StudyGuidePublic | null>(null);
 
@@ -51,6 +45,29 @@ export function LanosApp() {
     topic: string;
     sourceGapId?: string | null;
   } | null>(null);
+
+  // Read URL params (?tab=..., ?auth_error=..., ?verified=1) on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const tabParam = url.searchParams.get("tab");
+    const errParam = url.searchParams.get("auth_error");
+    const verifiedParam = url.searchParams.get("verified");
+
+    if (tabParam && ["history", "think", "exam", "study", "profile"].includes(tabParam)) {
+      setActiveTab(tabParam as ActiveTab);
+    }
+    if (errParam) {
+      setAuthError(errParam);
+      url.searchParams.delete("auth_error");
+      window.history.replaceState({}, "", url.toString());
+    }
+    if (verifiedParam === "1") {
+      setVerifiedToast(true);
+      url.searchParams.delete("verified");
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, []);
 
   const fetchProfileState = useCallback(async () => {
     try {
@@ -67,6 +84,27 @@ export function LanosApp() {
 
   useEffect(() => {
     fetchProfileState();
+
+    // Keep client synchronized with Supabase Auth events (OAuth, email confirm, signout)
+    try {
+      const supabase = createClient();
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange((event) => {
+        if (event === "SIGNED_IN" || event === "USER_UPDATED" || event === "TOKEN_REFRESHED") {
+          fetchProfileState();
+        } else if (event === "SIGNED_OUT") {
+          setStudent(null);
+          setKnowledgeGaps([]);
+          setActiveThink(null);
+          setActiveExam(null);
+          setActiveStudy(null);
+        }
+      });
+      return () => subscription.unsubscribe();
+    } catch {
+      return undefined;
+    }
   }, [fetchProfileState]);
 
   const handleActivityRecorded = useCallback(() => {
@@ -92,6 +130,7 @@ export function LanosApp() {
         const res = await fetch(`/api/think/${item.id}`);
         const data = await res.json();
         if (res.ok && data.session) {
+          setIsTempThinkMode(false);
           setActiveThink(data.session);
           setActiveTab("think");
         }
@@ -115,12 +154,43 @@ export function LanosApp() {
     }
   }, []);
 
+  const handleHistoryItemDeleted = useCallback(
+    (
+      deleted:
+        | { mode: LearningMode; id: string }
+        | { clearAll: true; mode: "all" | LearningMode }
+    ) => {
+      if ("clearAll" in deleted) {
+        if (deleted.mode === "all" || deleted.mode === "think") {
+          setActiveThink((curr) => (curr && !curr.isTemporary ? null : curr));
+        }
+        if (deleted.mode === "all" || deleted.mode === "exam") {
+          setActiveExam(null);
+        }
+        if (deleted.mode === "all" || deleted.mode === "study") {
+          setActiveStudy(null);
+        }
+      } else {
+        if (deleted.mode === "think") {
+          setActiveThink((curr) => (curr?.id === deleted.id ? null : curr));
+        } else if (deleted.mode === "exam") {
+          setActiveExam((curr) => (curr?.id === deleted.id ? null : curr));
+        } else if (deleted.mode === "study") {
+          setActiveStudy((curr) => (curr?.id === deleted.id ? null : curr));
+        }
+      }
+      setRefreshKey((k) => k + 1);
+      fetchProfileState();
+    },
+    [fetchProfileState]
+  );
+
   const handleLoggedOut = () => {
     clearSwUserCache();
     setStudent(null);
-    setVerificationBanner(null);
     setKnowledgeGaps([]);
     setActiveThink(null);
+    setIsTempThinkMode(false);
     setActiveExam(null);
     setActiveStudy(null);
     setActiveTab("think");
@@ -164,40 +234,20 @@ export function LanosApp() {
           </div>
         )}
 
-        {verificationBanner && student && (
+        {verifiedToast && student && (
           <div
             dir="ltr"
-            className="px-3.5 py-2 bg-[#5848FF]/18 border-b border-[#5848FF]/40 text-[11.5px] text-[#E3E0FF] flex items-start justify-between gap-2 shrink-0"
+            className="px-3.5 py-2 bg-emerald-500/15 border-b border-emerald-500/35 text-[11.5px] text-emerald-200 flex items-center justify-between gap-2 shrink-0"
           >
-            <div className="space-y-1 min-w-0">
-              <p className="font-semibold flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#A59BFF] shrink-0" />
-                Complete account verification
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {verificationBanner.emailVerifyUrl && (
-                  <a
-                    href={verificationBanner.emailVerifyUrl}
-                    className="underline text-[#B8B0FF] hover:text-white"
-                  >
-                    Verify Email
-                  </a>
-                )}
-                {verificationBanner.parentalConsentUrl && (
-                  <a
-                    href={verificationBanner.parentalConsentUrl}
-                    className="underline text-emerald-300 hover:text-white"
-                  >
-                    Open Parent Consent Link
-                  </a>
-                )}
-              </div>
-            </div>
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              Email verified — welcome to LANOS!
+            </span>
             <button
               type="button"
-              onClick={() => setVerificationBanner(null)}
-              className="text-[#9E9EB2] hover:text-white cursor-pointer"
-              aria-label="Dismiss verification notice"
+              onClick={() => setVerifiedToast(false)}
+              className="text-emerald-300 hover:text-white cursor-pointer"
+              aria-label="Dismiss notice"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -237,16 +287,19 @@ export function LanosApp() {
           </div>
         ) : !student ? (
           <AuthGate
-            onAuthenticated={(authedStudent, verification) => {
-              setStudent(authedStudent);
-              if (
-                verification &&
-                (verification.emailVerifyUrl || verification.parentalConsentUrl)
-              ) {
-                setVerificationBanner(verification);
-              }
+            initialError={authError}
+            onAuthenticated={() => {
+              setAuthError(null);
               setActiveTab("think");
               fetchProfileState();
+            }}
+          />
+        ) : !student.onboardingCompleted ? (
+          <OnboardingCalibration
+            student={student}
+            onCompleted={(updated) => {
+              setStudent(updated);
+              setActiveTab("think");
             }}
           />
         ) : (
@@ -261,6 +314,8 @@ export function LanosApp() {
               <ThinkScreen
                 activeSession={activeThink}
                 onSessionChange={setActiveThink}
+                isTemporaryMode={isTempThinkMode}
+                onToggleTemporaryMode={setIsTempThinkMode}
                 onOpenStudyForTopic={(topic) => handleOpenStudyForTopic(topic)}
                 onOpenExamForTopic={handleOpenExamForTopic}
                 onActivityRecorded={handleActivityRecorded}
@@ -271,7 +326,14 @@ export function LanosApp() {
               <HistoryScreen
                 refreshKey={refreshKey}
                 onSelectHistoryItem={handleSelectHistoryItem}
+                onItemDeleted={handleHistoryItemDeleted}
                 onNewThink={() => {
+                  setIsTempThinkMode(false);
+                  setActiveThink(null);
+                  setActiveTab("think");
+                }}
+                onNewTempThink={() => {
+                  setIsTempThinkMode(true);
                   setActiveThink(null);
                   setActiveTab("think");
                 }}
@@ -299,6 +361,10 @@ export function LanosApp() {
                 onConsumePendingTopic={() => setPendingStudyRequest(null)}
                 refreshKey={refreshKey}
                 onActivityRecorded={handleActivityRecorded}
+                onGuideDeleted={() => {
+                  setRefreshKey((k) => k + 1);
+                  fetchProfileState();
+                }}
               />
             )}
 

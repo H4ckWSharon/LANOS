@@ -1,9 +1,22 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
 import { handleApiError, requireStudent } from "@/lib/api-helpers";
+import { recordHistoryDeleteMetric } from "@/lib/logger";
 import type { HistoryItem } from "@/lib/types";
 
 export const runtime = "nodejs";
+
+const DeleteHistorySchema = z.union([
+  z.object({
+    clearAll: z.literal(true),
+    mode: z.enum(["all", "think", "exam", "study"]).default("all"),
+  }),
+  z.object({
+    mode: z.enum(["think", "exam", "study"]),
+    id: z.string().uuid("Invalid session ID."),
+  }),
+]);
 
 export async function GET(req: Request) {
   try {
@@ -12,26 +25,34 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get("q") || "").trim().toLowerCase();
-    const sql = await getDb();
+    const supabase = await createClient();
     const sid = auth.student.id;
 
-    const [thinks, exams, studies] = await Promise.all([
-      sql`
-        SELECT id, topic, subject, academic_label, solved, attempts_count, created_at, updated_at
-        FROM think_sessions WHERE student_id = ${sid} ORDER BY updated_at DESC LIMIT 50
-      `,
-      sql`
-        SELECT id, exam_title, topic, subject, academic_label, total_questions, status, percentage, started_at, submitted_at
-        FROM exams WHERE student_id = ${sid} ORDER BY started_at DESC LIMIT 30
-      `,
-      sql`
-        SELECT id, title, topic, subject, chapter_label, knowledge_check_passed, created_at, updated_at
-        FROM study_guides WHERE student_id = ${sid} ORDER BY updated_at DESC LIMIT 30
-      `,
+    const [thinksRes, examsRes, studiesRes] = await Promise.all([
+      supabase
+        .from("think_sessions")
+        .select("id, topic, subject, academic_label, solved, attempts_count, created_at, updated_at")
+        .eq("student_id", sid)
+        .order("updated_at", { ascending: false })
+        .limit(50),
+      supabase
+        .from("exams")
+        .select(
+          "id, exam_title, topic, subject, academic_label, total_questions, status, percentage, started_at, submitted_at"
+        )
+        .eq("student_id", sid)
+        .order("started_at", { ascending: false })
+        .limit(30),
+      supabase
+        .from("study_guides")
+        .select("id, title, topic, subject, chapter_label, knowledge_check_passed, created_at, updated_at")
+        .eq("student_id", sid)
+        .order("updated_at", { ascending: false })
+        .limit(30),
     ]);
 
     const items: HistoryItem[] = [
-      ...thinks.map((t) => ({
+      ...(thinksRes.data ?? []).map((t) => ({
         id: String(t.id),
         mode: "think" as const,
         title: String(t.topic),
@@ -42,7 +63,7 @@ export async function GET(req: Request) {
         createdAt: new Date(String(t.created_at)).toISOString(),
         updatedAt: new Date(String(t.updated_at)).toISOString(),
       })),
-      ...exams.map((e) => ({
+      ...(examsRes.data ?? []).map((e) => ({
         id: String(e.id),
         mode: "exam" as const,
         title: String(e.exam_title),
@@ -54,7 +75,7 @@ export async function GET(req: Request) {
         createdAt: new Date(String(e.started_at)).toISOString(),
         updatedAt: new Date(String(e.submitted_at || e.started_at)).toISOString(),
       })),
-      ...studies.map((s) => ({
+      ...(studiesRes.data ?? []).map((s) => ({
         id: String(s.id),
         mode: "study" as const,
         title: String(s.title),
@@ -84,5 +105,66 @@ export async function GET(req: Request) {
     return NextResponse.json({ items: filtered });
   } catch (err) {
     return handleApiError("api_history_get", err);
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const auth = await requireStudent();
+    if (auth.errorResponse) return auth.errorResponse;
+
+    const body = await req.json();
+    const parsed = DeleteHistorySchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid delete request." },
+        { status: 400 }
+      );
+    }
+
+    const supabase = await createClient();
+    const sid = auth.student.id;
+
+    if ("clearAll" in parsed.data) {
+      const target = parsed.data.mode;
+      const tasks: PromiseLike<unknown>[] = [];
+      if (target === "all" || target === "think") {
+        tasks.push(supabase.from("think_sessions").delete().eq("student_id", sid));
+      }
+      if (target === "all" || target === "exam") {
+        tasks.push(supabase.from("exams").delete().eq("student_id", sid));
+      }
+      if (target === "all" || target === "study") {
+        tasks.push(supabase.from("study_guides").delete().eq("student_id", sid));
+      }
+      await Promise.all(tasks);
+      recordHistoryDeleteMetric(target, "success");
+      return NextResponse.json({ deleted: true, cleared: target });
+    }
+
+    const { mode, id } = parsed.data;
+    const table =
+      mode === "think" ? "think_sessions" : mode === "exam" ? "exams" : "study_guides";
+
+    const { data: removed, error } = await supabase
+      .from(table)
+      .delete()
+      .eq("id", id)
+      .eq("student_id", sid)
+      .select("id");
+
+    if (error) {
+      recordHistoryDeleteMetric(mode, "error");
+      throw new Error(error.message);
+    }
+
+    if (!removed || removed.length === 0) {
+      return NextResponse.json({ error: "History item not found." }, { status: 404 });
+    }
+
+    recordHistoryDeleteMetric(mode, "success");
+    return NextResponse.json({ deleted: true, mode, id });
+  } catch (err) {
+    return handleApiError("api_history_delete", err);
   }
 }

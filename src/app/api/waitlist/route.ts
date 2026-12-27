@@ -1,9 +1,10 @@
-import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDb } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
 import { enforceRateLimit, getClientIp, handleApiError } from "@/lib/api-helpers";
 import { recordWaitlistMetric } from "@/lib/logger";
+
+export const runtime = "nodejs";
 
 const WaitlistSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address.").max(140),
@@ -27,35 +28,31 @@ export async function POST(req: Request) {
     }
 
     const email = parsed.data.email.toLowerCase();
-    const sql = await getDb();
+    const supabase = await createClient();
 
-    const existing = await sql`
-      SELECT id FROM waitlist_entries WHERE email = ${email} LIMIT 1
-    `;
+    // Strict INSERT-only RLS policy on public.waitlist_entries — no SELECT exposed!
+    const { error } = await supabase.from("waitlist_entries").insert({
+      email,
+      role: parsed.data.role,
+      language: parsed.data.language,
+      source: "homepage",
+    });
 
-    if (existing.length > 0) {
-      recordWaitlistMetric(parsed.data.role, "duplicate");
-      return NextResponse.json({
-        ok: true,
-        alreadyJoined: true,
-        message:
-          parsed.data.language === "de"
-            ? "Du stehst bereits auf der LANOS AI Warteliste. Wir melden uns, sobald es losgeht!"
-            : "You are already on the LANOS AI waitlist. We will notify you first!",
-      });
+    if (error) {
+      // Postgres 23505 = unique violation (email already on waitlist)
+      if (error.code === "23505") {
+        recordWaitlistMetric(parsed.data.role, "duplicate");
+        return NextResponse.json({
+          ok: true,
+          alreadyJoined: true,
+          message:
+            parsed.data.language === "de"
+              ? "Du stehst bereits auf der LANOS AI Warteliste. Wir melden uns, sobald es losgeht!"
+              : "You are already on the LANOS AI waitlist. We will notify you first!",
+        });
+      }
+      throw new Error(error.message);
     }
-
-    await sql`
-      INSERT INTO waitlist_entries (id, email, role, language, source, created_at)
-      VALUES (
-        ${crypto.randomUUID()},
-        ${email},
-        ${parsed.data.role},
-        ${parsed.data.language},
-        'homepage',
-        NOW()
-      )
-    `;
 
     recordWaitlistMetric(parsed.data.role, "created");
 

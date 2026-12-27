@@ -1,5 +1,4 @@
-import crypto from "node:crypto";
-import { getDb } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
 import { buildLanguageDirective } from "@/lib/languages";
 import { formatCalibrationBlock } from "@/lib/pedagogy";
 import type {
@@ -14,10 +13,10 @@ import type {
 } from "@/lib/types";
 
 /**
- * LANOS 10-AGENT MODULAR INTELLIGENCE SYSTEM (Production v2)
- * ----------------------------------------------------------
+ * LANOS 10-AGENT MODULAR INTELLIGENCE SYSTEM (Production v3 · Supabase)
+ * ---------------------------------------------------------------------
  * Powered by Gemini 3.1 Flash Lite with exact Age (6-19) & Class/Grade cognitive calibration,
- * full all-language support (including Auto-detect + RTL), and persistent Neon Postgres memory.
+ * full all-language support (including Auto-detect + RTL), and RLS-protected Supabase Postgres memory.
  */
 
 export const LANOS_MANDATORY_RULES = `
@@ -37,7 +36,6 @@ MANDATORY BEHAVIOURAL RULES:
 
 /**
  * AGENT 10 – Personalisation and Progress Agent
- * Aggregates student profile, exact age/class calibration, language directive, active gaps, and retention.
  */
 export const Agent10_PersonalisationProgress = {
   name: "Agent10_PersonalisationProgress",
@@ -51,43 +49,49 @@ export const Agent10_PersonalisationProgress = {
     retentionIndicators: RetentionIndicator[];
     recommendedDifficulty: DifficultyLevel;
   }> {
-    const sql = await getDb();
+    const supabase = await createClient();
 
-    const [gapRows, retRows] = await Promise.all([
-      sql`
-        SELECT id, student_id, subject, topic, concept, gap_type, severity, mistake_count,
-               mastery_score, source_mode, recommended_study_focus, resolved, last_seen_at
-        FROM knowledge_gaps
-        WHERE student_id = ${student.id} AND resolved = FALSE
-        ORDER BY CASE severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, last_seen_at DESC
-        LIMIT 8
-      `,
-      sql`
-        SELECT subject, topic, correct_count, incorrect_count, repeated_mistakes, retention_score, next_review_at
-        FROM retention_records
-        WHERE student_id = ${student.id}
-        ORDER BY updated_at DESC
-        LIMIT 10
-      `,
+    const [gapRes, retRes] = await Promise.all([
+      supabase
+        .from("knowledge_gaps")
+        .select(
+          "id, student_id, subject, topic, concept, gap_type, severity, mistake_count, mastery_score, source_mode, recommended_study_focus, resolved, last_seen_at"
+        )
+        .eq("student_id", student.id)
+        .eq("resolved", false)
+        .order("last_seen_at", { ascending: false })
+        .limit(12),
+      supabase
+        .from("retention_records")
+        .select(
+          "subject, topic, correct_count, incorrect_count, repeated_mistakes, retention_score, next_review_at"
+        )
+        .eq("student_id", student.id)
+        .order("updated_at", { ascending: false })
+        .limit(10),
     ]);
 
-    const activeGaps: KnowledgeGapRecord[] = gapRows.map((r) => ({
-      id: String(r.id),
-      studentId: String(r.student_id),
-      subject: String(r.subject),
-      topic: String(r.topic),
-      concept: String(r.concept),
-      gapType: r.gap_type as KnowledgeGapRecord["gapType"],
-      severity: r.severity as KnowledgeGapRecord["severity"],
-      mistakeCount: Number(r.mistake_count),
-      masteryScore: Number(r.mastery_score),
-      sourceMode: r.source_mode as LearningMode,
-      recommendedStudyFocus: String(r.recommended_study_focus),
-      resolved: Boolean(r.resolved),
-      lastSeenAt: new Date(String(r.last_seen_at)).toISOString(),
-    }));
+    const severityOrder: Record<string, number> = { high: 1, medium: 2, low: 3 };
+    const activeGaps: KnowledgeGapRecord[] = (gapRes.data ?? [])
+      .map((r) => ({
+        id: String(r.id),
+        studentId: String(r.student_id),
+        subject: String(r.subject),
+        topic: String(r.topic),
+        concept: String(r.concept),
+        gapType: r.gap_type as KnowledgeGapRecord["gapType"],
+        severity: r.severity as KnowledgeGapRecord["severity"],
+        mistakeCount: Number(r.mistake_count),
+        masteryScore: Number(r.mastery_score),
+        sourceMode: r.source_mode as LearningMode,
+        recommendedStudyFocus: String(r.recommended_study_focus),
+        resolved: Boolean(r.resolved),
+        lastSeenAt: new Date(String(r.last_seen_at)).toISOString(),
+      }))
+      .sort((a, b) => (severityOrder[a.severity] ?? 3) - (severityOrder[b.severity] ?? 3))
+      .slice(0, 8);
 
-    const retentionIndicators: RetentionIndicator[] = retRows.map((r) => ({
+    const retentionIndicators: RetentionIndicator[] = (retRes.data ?? []).map((r) => ({
       subject: String(r.subject),
       topic: String(r.topic),
       correctCount: Number(r.correct_count),
@@ -137,17 +141,16 @@ ${gapListText}
   },
 
   async updateAdaptiveDifficulty(studentId: string, newScorePercent: number): Promise<void> {
-    const sql = await getDb();
+    const supabase = await createClient();
     let tier: DifficultyLevel = "standard";
     if (newScorePercent >= 85) tier = "advanced";
     else if (newScorePercent < 55) tier = "foundation";
-    await sql`UPDATE students SET difficulty_level = ${tier}, updated_at = NOW() WHERE id = ${studentId}`;
+    await supabase.from("students").update({ difficulty_level: tier }).eq("id", studentId);
   },
 };
 
 /**
  * AGENT 1 – Student Understanding Agent
- * Parses student input intent, subject framing, language, and academic scope.
  */
 export const Agent01_StudentUnderstanding = {
   name: "Agent01_StudentUnderstanding",
@@ -167,7 +170,6 @@ Tasks:
 
 /**
  * AGENT 2 – Thinking Challenge Agent
- * Crafts 4-option thinking challenges with diagnostic distractors and hidden answer.
  */
 export const Agent02_ThinkingChallenge = {
   name: "Agent02_ThinkingChallenge",
@@ -220,7 +222,6 @@ THINK PAGE STRICT RULES:
 
 /**
  * AGENT 3 – Critical Thinking Agent
- * Evaluates reasoning and guides student Socratically without spoiling the answer.
  */
 export const Agent03_CriticalThinking = {
   name: "Agent03_CriticalThinking",
@@ -287,7 +288,6 @@ ${optionsText}
 
 /**
  * AGENT 4 – Knowledge Gap Detection Agent
- * Persists detected conceptual gaps in Neon Postgres so Exam -> Study and Think -> Profile connect seamlessly.
  */
 export const Agent04_KnowledgeGapDetection = {
   name: "Agent04_KnowledgeGapDetection",
@@ -302,48 +302,58 @@ export const Agent04_KnowledgeGapDetection = {
     sourceMode: LearningMode;
     recommendedStudyFocus: string;
   }): Promise<string> {
-    const sql = await getDb();
+    const supabase = await createClient();
     const now = new Date().toISOString();
-    const existingRows = await sql`
-      SELECT id, mistake_count, mastery_score
-      FROM knowledge_gaps
-      WHERE student_id = ${params.studentId}
-        AND lower(concept) = lower(${params.concept})
-        AND lower(subject) = lower(${params.subject})
-      LIMIT 1
-    `;
 
-    if (existingRows.length > 0) {
-      const existing = existingRows[0];
+    const { data: existingList } = await supabase
+      .from("knowledge_gaps")
+      .select("id, concept, subject, mistake_count, mastery_score")
+      .eq("student_id", params.studentId)
+      .ilike("concept", params.concept)
+      .ilike("subject", params.subject)
+      .limit(1);
+
+    const existing = existingList?.[0];
+    if (existing) {
       const nextCount = Number(existing.mistake_count) + 1;
       const nextMastery = Math.max(10, Number(existing.mastery_score) - 10);
       const nextSeverity = nextCount >= 3 ? "high" : params.severity;
-      await sql`
-        UPDATE knowledge_gaps
-        SET mistake_count = ${nextCount},
-            mastery_score = ${nextMastery},
-            severity = ${nextSeverity},
-            gap_type = ${params.gapType},
-            recommended_study_focus = ${params.recommendedStudyFocus},
-            resolved = FALSE,
-            last_seen_at = ${now}
-        WHERE id = ${String(existing.id)}
-      `;
+      await supabase
+        .from("knowledge_gaps")
+        .update({
+          mistake_count: nextCount,
+          mastery_score: nextMastery,
+          severity: nextSeverity,
+          gap_type: params.gapType,
+          recommended_study_focus: params.recommendedStudyFocus,
+          resolved: false,
+          last_seen_at: now,
+        })
+        .eq("id", existing.id)
+        .eq("student_id", params.studentId);
       return String(existing.id);
     }
 
-    const id = crypto.randomUUID();
-    await sql`
-      INSERT INTO knowledge_gaps
-        (id, student_id, subject, topic, concept, gap_type, severity, mistake_count,
-         mastery_score, source_mode, recommended_study_focus, resolved, last_seen_at)
-      VALUES (
-        ${id}, ${params.studentId}, ${params.subject}, ${params.topic}, ${params.concept},
-        ${params.gapType}, ${params.severity}, 1, 40, ${params.sourceMode},
-        ${params.recommendedStudyFocus}, FALSE, ${now}
-      )
-    `;
-    return id;
+    const { data: inserted } = await supabase
+      .from("knowledge_gaps")
+      .insert({
+        student_id: params.studentId,
+        subject: params.subject,
+        topic: params.topic,
+        concept: params.concept,
+        gap_type: params.gapType,
+        severity: params.severity,
+        mistake_count: 1,
+        mastery_score: 40,
+        source_mode: params.sourceMode,
+        recommended_study_focus: params.recommendedStudyFocus,
+        resolved: false,
+        last_seen_at: now,
+      })
+      .select("id")
+      .single();
+
+    return String(inserted?.id || "");
   },
 
   async markGapImproved(
@@ -351,33 +361,41 @@ export const Agent04_KnowledgeGapDetection = {
     conceptOrGapId: string,
     boost = 35
   ): Promise<void> {
-    const sql = await getDb();
+    const supabase = await createClient();
     const now = new Date().toISOString();
-    const rows = await sql`
-      SELECT id, mastery_score
-      FROM knowledge_gaps
-      WHERE student_id = ${studentId}
-        AND (id = ${conceptOrGapId}
-             OR lower(concept) = lower(${conceptOrGapId})
-             OR lower(topic) = lower(${conceptOrGapId}))
-      LIMIT 1
-    `;
 
-    if (rows.length === 0) return;
-    const row = rows[0];
-    const nextScore = Math.min(100, Number(row.mastery_score) + boost);
+    const { data: gaps } = await supabase
+      .from("knowledge_gaps")
+      .select("id, concept, topic, mastery_score")
+      .eq("student_id", studentId)
+      .eq("resolved", false)
+      .limit(30);
+
+    const needle = conceptOrGapId.trim().toLowerCase();
+    const match = (gaps ?? []).find(
+      (g) =>
+        String(g.id).toLowerCase() === needle ||
+        String(g.concept).toLowerCase() === needle ||
+        String(g.topic).toLowerCase() === needle
+    );
+
+    if (!match) return;
+    const nextScore = Math.min(100, Number(match.mastery_score) + boost);
     const resolved = nextScore >= 75;
-    await sql`
-      UPDATE knowledge_gaps
-      SET mastery_score = ${nextScore}, resolved = ${resolved}, last_seen_at = ${now}
-      WHERE id = ${String(row.id)}
-    `;
+    await supabase
+      .from("knowledge_gaps")
+      .update({
+        mastery_score: nextScore,
+        resolved,
+        last_seen_at: now,
+      })
+      .eq("id", match.id)
+      .eq("student_id", studentId);
   },
 };
 
 /**
  * AGENT 5 – Personalised Tutor Agent
- * Dynamically simplifies or deepens Study Page content based on live comprehension.
  */
 export const Agent05_PersonalisedTutor = {
   name: "Agent05_PersonalisedTutor",
@@ -441,7 +459,6 @@ Adapt the lesson with direction: ${params.direction.toUpperCase()}.
 
 /**
  * AGENT 6 – Study Material Generation Agent
- * Builds the 10-part guided discovery learning pathway calibrated to exact age, class, and language.
  */
 export const Agent06_StudyMaterialGeneration = {
   name: "Agent06_StudyMaterialGeneration",
@@ -500,7 +517,6 @@ Return ONLY valid JSON:
 
 /**
  * AGENT 7 – Question Generation Agent
- * Generates complete 10, 15, or 20-question Examinations calibrated to age, class, board, and language.
  */
 export const Agent07_QuestionGeneration = {
   name: "Agent07_QuestionGeneration",
@@ -549,7 +565,6 @@ EXAMINATION GENERATION STRICT RULES:
 
 /**
  * AGENT 8 – Evaluation Agent
- * Performs deterministic exam scoring + prompts cognitive mistake analysis & self-assessment evaluation.
  */
 export const Agent08_Evaluation = {
   name: "Agent08_Evaluation",
@@ -718,7 +733,6 @@ Student's Own-Words Explanation: "${params.studentResponse}"
 
 /**
  * AGENT 9 – Learning Retention Agent
- * Tracks repeated mistakes, mastery progression, and spaced-review intervals in Neon Postgres.
  */
 export const Agent09_LearningRetention = {
   name: "Agent09_LearningRetention",
@@ -730,18 +744,18 @@ export const Agent09_LearningRetention = {
     correctDelta: number;
     incorrectDelta: number;
   }): Promise<void> {
-    const sql = await getDb();
+    const supabase = await createClient();
     const now = new Date();
-    const existingRows = await sql`
-      SELECT id, correct_count, incorrect_count, repeated_mistakes
-      FROM retention_records
-      WHERE student_id = ${params.studentId}
-        AND lower(subject) = lower(${params.subject})
-        AND lower(topic) = lower(${params.topic})
-      LIMIT 1
-    `;
 
-    const existing = existingRows[0];
+    const { data: existingList } = await supabase
+      .from("retention_records")
+      .select("id, correct_count, incorrect_count, repeated_mistakes")
+      .eq("student_id", params.studentId)
+      .ilike("subject", params.subject)
+      .ilike("topic", params.topic)
+      .limit(1);
+
+    const existing = existingList?.[0];
     const prevCorrect = existing ? Number(existing.correct_count) : 0;
     const prevIncorrect = existing ? Number(existing.incorrect_count) : 0;
     const prevRepeated = existing ? Number(existing.repeated_mistakes) : 0;
@@ -762,41 +776,33 @@ export const Agent09_LearningRetention = {
     const nextReviewAt = new Date(now.getTime() + reviewDays * 86400 * 1000).toISOString();
 
     if (existing) {
-      await sql`
-        UPDATE retention_records
-        SET correct_count = ${correctCount},
-            incorrect_count = ${incorrectCount},
-            repeated_mistakes = ${repeatedMistakes},
-            retention_score = ${retentionScore},
-            next_review_at = ${nextReviewAt},
-            updated_at = ${now.toISOString()}
-        WHERE id = ${String(existing.id)}
-      `;
+      await supabase
+        .from("retention_records")
+        .update({
+          correct_count: correctCount,
+          incorrect_count: incorrectCount,
+          repeated_mistakes: repeatedMistakes,
+          retention_score: retentionScore,
+          next_review_at: nextReviewAt,
+          updated_at: now.toISOString(),
+        })
+        .eq("id", existing.id)
+        .eq("student_id", params.studentId);
     } else {
-      await sql`
-        INSERT INTO retention_records
-          (id, student_id, subject, topic, correct_count, incorrect_count, repeated_mistakes,
-           retention_score, next_review_at, updated_at)
-        VALUES (
-          ${crypto.randomUUID()},
-          ${params.studentId},
-          ${params.subject},
-          ${params.topic},
-          ${correctCount},
-          ${incorrectCount},
-          ${repeatedMistakes},
-          ${retentionScore},
-          ${nextReviewAt},
-          ${now.toISOString()}
-        )
-        ON CONFLICT (student_id, subject, topic) DO UPDATE SET
-          correct_count = EXCLUDED.correct_count,
-          incorrect_count = EXCLUDED.incorrect_count,
-          repeated_mistakes = EXCLUDED.repeated_mistakes,
-          retention_score = EXCLUDED.retention_score,
-          next_review_at = EXCLUDED.next_review_at,
-          updated_at = EXCLUDED.updated_at
-      `;
+      await supabase.from("retention_records").upsert(
+        {
+          student_id: params.studentId,
+          subject: params.subject,
+          topic: params.topic,
+          correct_count: correctCount,
+          incorrect_count: incorrectCount,
+          repeated_mistakes: repeatedMistakes,
+          retention_score: retentionScore,
+          next_review_at: nextReviewAt,
+          updated_at: now.toISOString(),
+        },
+        { onConflict: "student_id,subject,topic" }
+      );
     }
   },
 };

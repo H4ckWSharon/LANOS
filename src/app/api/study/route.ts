@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDb } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
 import { CentralOrchestrator, toStudyGuidePublic } from "@/lib/ai/orchestrator";
 import { Agent10_PersonalisationProgress } from "@/lib/ai/agents";
 import { enforceRateLimit, handleApiError, requireStudent } from "@/lib/api-helpers";
@@ -17,19 +17,23 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const sql = await getDb();
-    const [rows, ctx] = await Promise.all([
-      sql`
-        SELECT * FROM study_guides
-        WHERE student_id = ${auth.student.id}
-        ORDER BY updated_at DESC
-        LIMIT 40
-      `,
+    const supabase = await createClient();
+    const [guidesRes, ctx] = await Promise.all([
+      supabase
+        .from("study_guides")
+        .select("*")
+        .eq("student_id", auth.student.id)
+        .order("updated_at", { ascending: false })
+        .limit(40),
       Agent10_PersonalisationProgress.getLearningContext(auth.student),
     ]);
 
+    if (guidesRes.error) throw new Error(guidesRes.error.message);
+
     return NextResponse.json({
-      guides: rows.map((r) => toStudyGuidePublic(r)),
+      guides: (guidesRes.data ?? []).map((r) =>
+        toStudyGuidePublic(r as Record<string, unknown>)
+      ),
       knowledgeGaps: ctx.activeGaps,
     });
   } catch (err) {

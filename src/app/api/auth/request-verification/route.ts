@@ -1,85 +1,109 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createAuthToken, getBaseUrl } from "@/lib/auth";
-import { enforceRateLimit, handleApiError, requireStudent } from "@/lib/api-helpers";
+import { createClient } from "@/lib/supabase/server";
+import { getBaseUrl } from "@/lib/auth";
+import { sha256Hex } from "@/lib/crypto";
 import { sendTransactionalEmail } from "@/lib/email";
+import { enforceRateLimit, handleApiError, requireStudent } from "@/lib/api-helpers";
 
-const Schema = z.object({
+export const runtime = "nodejs";
+
+const RequestSchema = z.object({
   type: z.enum(["email", "consent"]),
+  parentEmail: z.string().trim().email().max(120).optional(),
 });
 
 export async function POST(req: Request) {
   try {
-    const { student, errorResponse } = await requireStudent();
-    if (errorResponse) return errorResponse;
+    const auth = await requireStudent();
+    if (auth.errorResponse) return auth.errorResponse;
 
-    const limited = await enforceRateLimit(`auth:req-verify:${student.id}`, 6, 10 * 60_000);
+    const limited = await enforceRateLimit(`verify-req:${auth.student.id}`, 8, 15 * 60_000);
     if (limited) return limited;
 
     const body = await req.json();
-    const parsed = Schema.safeParse(body);
+    const parsed = RequestSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid verification request." }, { status: 400 });
     }
 
     const baseUrl = getBaseUrl(req);
+    const supabase = await createClient();
 
     if (parsed.data.type === "email") {
-      if (student.emailVerified) {
+      if (auth.student.emailVerified) {
         return NextResponse.json({ ok: true, alreadyVerified: true });
       }
-      const token = await createAuthToken({
-        studentId: student.id,
-        tokenType: "email_verify",
-        targetEmail: student.email,
-        ttlHours: 48,
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: auth.student.email,
+        options: {
+          emailRedirectTo: `${baseUrl}/auth/callback?next=/app`,
+        },
       });
-      const url = `${baseUrl}/verify?type=email&token=${encodeURIComponent(token)}`;
-      const res = await sendTransactionalEmail({
-        to: student.email,
-        subject: "Verify your LANOS AI email address",
-        title: `Verify your email, ${student.name}`,
-        bodyHtml: "<p>Click below to verify your email address for your LANOS learning account.</p>",
-        ctaLabel: "Verify Email",
-        ctaUrl: url,
-        footnote: "This link expires in 48 hours.",
-      });
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 400 });
+      }
       return NextResponse.json({
         ok: true,
-        delivered: res.delivered,
-        verifyUrl: res.delivered ? null : url,
+        delivered: true,
+        message: "Verification email sent! Check your inbox and spam folder.",
       });
     }
 
-    // Parental consent link regeneration
-    if (!student.parentEmail) {
+    // Parental consent flow (under 16)
+    if (auth.student.parentalConsentStatus === "not_required") {
+      return NextResponse.json({ ok: true, alreadyVerified: true });
+    }
+
+    const targetEmail = (parsed.data.parentEmail || auth.student.parentEmail || "")
+      .trim()
+      .toLowerCase();
+    if (!targetEmail) {
       return NextResponse.json(
-        { error: "Please save a parent or guardian email in your profile first." },
+        { error: "Please provide a parent or guardian email address first." },
         { status: 400 }
       );
     }
 
-    const token = await createAuthToken({
-      studentId: student.id,
-      tokenType: "parental_consent",
-      targetEmail: student.parentEmail,
-      ttlHours: 168,
+    if (parsed.data.parentEmail) {
+      await supabase
+        .from("students")
+        .update({ parent_email: targetEmail })
+        .eq("id", auth.student.id);
+    }
+
+    const rawToken = crypto.randomBytes(32).toString("base64url");
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(Date.now() + 72 * 3600 * 1000).toISOString();
+
+    const { error: insertErr } = await supabase.from("parental_consent_tokens").insert({
+      student_id: auth.student.id,
+      token_hash: tokenHash,
+      guardian_email: targetEmail,
+      expires_at: expiresAt,
     });
-    const url = `${baseUrl}/verify?type=consent&token=${encodeURIComponent(token)}`;
-    const res = await sendTransactionalEmail({
-      to: student.parentEmail,
-      subject: `Parental Consent Request — ${student.name} on LANOS AI`,
-      title: "Parent / Guardian Approval Required",
-      bodyHtml: `<p><strong>${student.name}</strong> (age ${student.age}) requested your consent to use LANOS AI.</p>`,
-      ctaLabel: "Review & Approve Consent",
-      ctaUrl: url,
-      footnote: "This link expires in 7 days.",
+
+    if (insertErr) {
+      throw new Error(insertErr.message);
+    }
+
+    const consentUrl = `${baseUrl}/verify?type=consent&token=${encodeURIComponent(rawToken)}`;
+    const sent = await sendTransactionalEmail({
+      to: targetEmail,
+      subject: `Parent/Guardian consent requested for ${auth.student.name} on LANOS AI`,
+      title: "Approve your child's LANOS AI learning account",
+      bodyHtml: `<p><strong>${auth.student.name}</strong> (Age ${auth.student.age}, ${auth.student.academicLevel}) requested your consent to learn on LANOS AI.</p><p>LANOS AI is a minor-safe independent thinking platform (no direct copy-paste answers, private profiles, GDPR compliant).</p>`,
+      ctaLabel: "Review & Approve Account",
+      ctaUrl: consentUrl,
+      footnote: "This parental consent link expires in 72 hours.",
     });
 
     return NextResponse.json({
       ok: true,
-      delivered: res.delivered,
-      verifyUrl: url, // Safe to show to the authenticated minor/family so parent can open on their device
+      delivered: sent.delivered,
+      verifyUrl: consentUrl,
     });
   } catch (err) {
     return handleApiError("auth_request_verification", err);

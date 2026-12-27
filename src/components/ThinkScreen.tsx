@@ -11,6 +11,8 @@ import {
   HelpCircle,
   Loader2,
   Compass,
+  EyeOff,
+  X,
 } from "lucide-react";
 import { LanosMascotSvg, LanosWordmark } from "./LanosLogo";
 import { ChatBar } from "./ChatBar";
@@ -19,6 +21,8 @@ import type { OptionId, ThinkSessionPublic } from "@/lib/types";
 interface ThinkScreenProps {
   activeSession: ThinkSessionPublic | null;
   onSessionChange: (session: ThinkSessionPublic | null) => void;
+  isTemporaryMode: boolean;
+  onToggleTemporaryMode: (next: boolean) => void;
   onOpenStudyForTopic: (topic: string) => void;
   onOpenExamForTopic: (topic: string) => void;
   onActivityRecorded: () => void;
@@ -56,6 +60,8 @@ function renderFormattedText(text: string): React.ReactNode {
 export function ThinkScreen({
   activeSession,
   onSessionChange,
+  isTemporaryMode,
+  onToggleTemporaryMode,
   onOpenStudyForTopic,
   onOpenExamForTopic,
   onActivityRecorded,
@@ -68,6 +74,8 @@ export function ThinkScreen({
   const [showStarters, setShowStarters] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  const sessionIsTemp = activeSession ? Boolean(activeSession.isTemporary) : isTemporaryMode;
 
   useEffect(() => {
     if (activeSession) {
@@ -86,12 +94,22 @@ export function ThinkScreen({
     }
   }, [activeSession?.messages.length]);
 
+  const handleToggleTemp = (next: boolean) => {
+    onToggleTemporaryMode(next);
+    // Clear active session if switching between persistent & temporary modes
+    if (activeSession && Boolean(activeSession.isTemporary) !== next) {
+      onSessionChange(null);
+    }
+    setError(null);
+  };
+
   const handleGenerateChallenge = async (rawText: string) => {
     setLoadingChallenge(true);
     setError(null);
     setShowStarters(false);
     try {
-      const res = await fetch("/api/think", {
+      const endpoint = isTemporaryMode ? "/api/think/temp" : "/api/think";
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ input: rawText }),
@@ -102,7 +120,9 @@ export function ThinkScreen({
       setReasoningText("");
       setSelectedOption(null);
       onSessionChange(data.session);
-      onActivityRecorded();
+      if (!isTemporaryMode) {
+        onActivityRecorded();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate thinking challenge.");
     } finally {
@@ -117,20 +137,36 @@ export function ThinkScreen({
     setLoadingAction(true);
     setError(null);
     try {
-      const res = await fetch(`/api/think/${activeSession.id}/interact`, {
+      const isTemp = Boolean(activeSession.isTemporary && activeSession.ephemeralToken);
+      const endpoint = isTemp
+        ? "/api/think/temp/interact"
+        : `/api/think/${activeSession.id}/interact`;
+
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "evaluate",
-          selectedOption,
-          reasoning: reasoningText.trim(),
-        }),
+        body: JSON.stringify(
+          isTemp
+            ? {
+                ephemeralToken: activeSession.ephemeralToken,
+                action: "evaluate",
+                selectedOption,
+                reasoning: reasoningText.trim(),
+              }
+            : {
+                action: "evaluate",
+                selectedOption,
+                reasoning: reasoningText.trim(),
+              }
+        ),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Unable to evaluate reasoning.");
       onSessionChange(data.session);
       setReasoningText("");
-      onActivityRecorded();
+      if (!isTemp) {
+        onActivityRecorded();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Evaluation failed.");
     } finally {
@@ -143,15 +179,29 @@ export function ThinkScreen({
     setLoadingAction(true);
     setError(null);
     try {
-      const res = await fetch(`/api/think/${activeSession.id}/interact`, {
+      const isTemp = Boolean(activeSession.isTemporary && activeSession.ephemeralToken);
+      const endpoint = isTemp
+        ? "/api/think/temp/interact"
+        : `/api/think/${activeSession.id}/interact`;
+
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify(
+          isTemp
+            ? {
+                ephemeralToken: activeSession.ephemeralToken,
+                action,
+              }
+            : { action }
+        ),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Action failed.");
       onSessionChange(data.session);
-      onActivityRecorded();
+      if (!isTemp) {
+        onActivityRecorded();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed.");
     } finally {
@@ -162,7 +212,7 @@ export function ThinkScreen({
   const handlePlusClick = () => {
     if (activeSession) {
       onSessionChange(null);
-      setShowStarters(false);
+      setShowStarters(true);
     } else {
       setShowStarters((prev) => !prev);
     }
@@ -170,17 +220,54 @@ export function ThinkScreen({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-black">
+      {/* Subtle Top Utility Strip: Temporary Chat Toggle */}
+      <div className="px-4 pt-1 pb-1.5 flex items-center justify-between gap-2 shrink-0">
+        {sessionIsTemp ? (
+          <div className="flex-1 rounded-full bg-[#5848FF]/14 border border-dashed border-[#7A6CFF]/60 px-3 py-1 flex items-center justify-between gap-2 text-[11.5px] text-[#CFC9FF]">
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <EyeOff className="w-3.5 h-3.5 text-[#A499FF] shrink-0" />
+              <span className="truncate">Temporary Chat · Not saved to History</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => handleToggleTemp(false)}
+              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-white hover:text-[#D5CFFF] shrink-0 cursor-pointer"
+              title="Exit temporary chat"
+            >
+              <X className="w-3.5 h-3.5" />
+              Exit
+            </button>
+          </div>
+        ) : (
+          <div className="w-full flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => handleToggleTemp(true)}
+              title="Start a private Temporary Chat (won't appear in History)"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#101015] border border-dashed border-[#2C2C38] hover:border-[#6A5CFF] text-[11.5px] font-medium text-[#A4A4B6] hover:text-white transition-colors cursor-pointer"
+            >
+              <EyeOff className="w-3.5 h-3.5 text-[#8E82FF]" />
+              <span>Temporary chat</span>
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Main Scrollable Content */}
       <div className="flex-1 overflow-y-auto lanos-scroll px-4">
         {!activeSession ? (
           /* EXACT FIGMA 01 · HOME LANDING HERO */
-          <div className="h-full min-h-[520px] flex flex-col items-center justify-center relative py-6">
+          <div className="h-full min-h-[480px] flex flex-col items-center justify-center relative py-5">
             {loadingChallenge ? (
               <div className="flex flex-col items-center gap-4">
                 <LanosMascotSvg className="w-24 h-36 animate-pulse" />
                 <div className="flex items-center gap-2 text-[13px] text-[#A29BFF]">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Crafting your 4-option thinking challenge…</span>
+                  <span>
+                    {isTemporaryMode
+                      ? "Crafting temporary 4-option thinking challenge…"
+                      : "Crafting your 4-option thinking challenge…"}
+                  </span>
                 </div>
               </div>
             ) : (
@@ -189,10 +276,20 @@ export function ThinkScreen({
                 <div className="mt-7">
                   <LanosWordmark className="h-[19px]" />
                 </div>
+
+                {isTemporaryMode && !showStarters && (
+                  <p className="mt-4 text-[12px] text-[#9A96CC] text-center max-w-[270px] leading-relaxed">
+                    Private thinking session — nothing here is stored in your History or learning
+                    logs.
+                  </p>
+                )}
+
                 {showStarters && (
-                  <div className="mt-8 w-full max-w-[340px] space-y-2 animate-fadeIn">
+                  <div className="mt-7 w-full max-w-[340px] space-y-2 animate-fadeIn">
                     <p className="text-[11px] uppercase tracking-[0.12em] text-[#7A7A89] text-center mb-2">
-                      Try a thinking challenge
+                      {isTemporaryMode
+                        ? "Try a temporary thinking challenge"
+                        : "Try a thinking challenge"}
                     </p>
                     {STARTER_PROMPTS.map((prompt) => (
                       <button
@@ -220,8 +317,9 @@ export function ThinkScreen({
           <div className="py-2 pb-5 space-y-3.5">
             {/* Top Meta Row */}
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#5848FF]/18 border border-[#5848FF]/30 text-[12px] font-medium text-[#A99FFF]">
-                {activeSession.subject} · Think
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5848FF]/18 border border-[#5848FF]/30 text-[12px] font-medium text-[#A99FFF]">
+                {activeSession.isTemporary && <EyeOff className="w-3 h-3" />}
+                {activeSession.subject} · {activeSession.isTemporary ? "Temp Think" : "Think"}
               </span>
               <div className="flex items-center gap-1.5">
                 <span className="px-2.5 py-1 rounded-full bg-[#131318] border border-[#25252E] text-[11px] capitalize text-[#8D8D9B]">
@@ -248,8 +346,15 @@ export function ThinkScreen({
             {/* Question Card — matches Figma Exam card aesthetic */}
             <div className="rounded-2xl bg-[#121216] border border-[#24242D] p-4 space-y-2">
               <div className="flex items-center justify-between text-[10.5px] font-semibold tracking-[0.11em] uppercase text-[#7C7C8B]">
-                <span>THINK CHALLENGE · ANSWER HIDDEN</span>
-                <span>{activeSession.attemptsCount} {activeSession.attemptsCount === 1 ? "attempt" : "attempts"}</span>
+                <span>
+                  {activeSession.isTemporary
+                    ? "TEMPORARY THINK · ANSWER HIDDEN"
+                    : "THINK CHALLENGE · ANSWER HIDDEN"}
+                </span>
+                <span>
+                  {activeSession.attemptsCount}{" "}
+                  {activeSession.attemptsCount === 1 ? "attempt" : "attempts"}
+                </span>
               </div>
               <h2 className="text-[16px] font-medium leading-[1.45] text-white">
                 {activeSession.question}
@@ -411,9 +516,7 @@ export function ThinkScreen({
               <div className="rounded-2xl bg-[#5848FF]/12 border border-[#5848FF]/40 p-4 space-y-3">
                 <div className="flex items-center gap-2 text-[#C8C2FF] font-semibold text-[13.5px]">
                   <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
-                  <span>
-                    Key Insight (Option {activeSession.revealedCorrectOption})
-                  </span>
+                  <span>Key Insight (Option {activeSession.revealedCorrectOption})</span>
                 </div>
                 {activeSession.masteryExplanation && (
                   <p className="text-[13px] leading-relaxed text-[#E4E4F0]">
@@ -453,8 +556,13 @@ export function ThinkScreen({
         onChange={setInput}
         onSubmit={handleGenerateChallenge}
         onPlusClick={handlePlusClick}
-        placeholder="Ask LANOS to think..."
+        placeholder={
+          isTemporaryMode
+            ? "Temporary think (not saved to history)..."
+            : "Ask LANOS to think..."
+        }
         loading={loadingChallenge}
+        isTemporary={isTemporaryMode}
       />
     </div>
   );

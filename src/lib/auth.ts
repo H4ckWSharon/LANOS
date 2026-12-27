@@ -1,46 +1,13 @@
-import crypto from "node:crypto";
-import { cookies } from "next/headers";
-import { getDb, parseJsonCol } from "./db";
-import { redisDel, redisGetJson, redisSetJson } from "./redis";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { createClient } from "./supabase/server";
+import { parseJsonCol } from "./db";
 import { deriveAgeGroup } from "./pedagogy";
 import type {
-  ActiveSessionInfo,
   DifficultyLevel,
   ParentalConsentStatus,
   StudentProfile,
   UserRole,
 } from "./types";
-
-export const SESSION_COOKIE_NAME = "lanos_session";
-const SESSION_TTL_DAYS = 14;
-const SESSION_REDIS_TTL_SECONDS = 60;
-const MAX_FAILED_LOGIN_ATTEMPTS = 5;
-const LOCKOUT_MINUTES = 15;
-
-export type AuthTokenType = "email_verify" | "password_reset" | "parental_consent";
-
-function getSessionSecret(): string {
-  const secret = process.env.LANOS_SESSION_SECRET;
-  if (!secret && process.env.VERCEL === "1") {
-    throw new Error("LANOS_SESSION_SECRET is required in production.");
-  }
-  return secret || "lanos-dev-fallback-secret-change-in-env";
-}
-
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${derived}`;
-}
-
-export function verifyPassword(password: string, storedHash: string): boolean {
-  const [salt, keyHex] = storedHash.split(":");
-  if (!salt || !keyHex) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const keyBuf = Buffer.from(keyHex, "hex");
-  if (derived.length !== keyBuf.length) return false;
-  return crypto.timingSafeEqual(derived, keyBuf);
-}
 
 export function validatePasswordStrength(password: string): string | null {
   if (password.length < 8) {
@@ -50,14 +17,6 @@ export function validatePasswordStrength(password: string): string | null {
     return "Password must contain at least one letter and one number.";
   }
   return null;
-}
-
-export function hashToken(rawToken: string): string {
-  return crypto.createHmac("sha256", getSessionSecret()).update(rawToken).digest("hex");
-}
-
-export function hashIp(ip: string): string {
-  return crypto.createHmac("sha256", getSessionSecret()).update(`ip:${ip}`).digest("hex").slice(0, 24);
 }
 
 export function getInitials(name: string): string {
@@ -82,284 +41,118 @@ export function getBaseUrl(req?: Request): string {
   return "http://localhost:3000";
 }
 
-function sessionCacheKey(tokenHash: string): string {
-  return `lanos:sess:${tokenHash}`;
-}
+async function ensureStudentRow(
+  supabase: SupabaseClient,
+  user: User
+): Promise<Record<string, unknown> | null> {
+  const { data: existing, error: fetchErr } = await supabase
+    .from("students")
+    .select("*")
+    .eq("id", user.id)
+    .maybeSingle();
 
-export async function createSessionForStudent(
-  studentId: string,
-  meta?: { userAgent?: string; ip?: string }
-): Promise<string> {
-  const sql = await getDb();
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + SESSION_TTL_DAYS * 86400 * 1000);
-  const rawToken = crypto.randomBytes(32).toString("base64url");
-  const tokenHash = hashToken(rawToken);
-  const userAgent = (meta?.userAgent || "Web Browser").slice(0, 200);
-  const ipHash = meta?.ip ? hashIp(meta.ip) : null;
-
-  await sql`
-    INSERT INTO sessions (id, student_id, token_hash, user_agent, ip_hash, last_seen_at, expires_at, created_at)
-    VALUES (
-      ${crypto.randomUUID()},
-      ${studentId},
-      ${tokenHash},
-      ${userAgent},
-      ${ipHash},
-      ${now.toISOString()},
-      ${expiresAt.toISOString()},
-      ${now.toISOString()}
-    )
-  `;
-
-  await redisSetJson(
-    sessionCacheKey(tokenHash),
-    { studentId, expiresAt: expiresAt.toISOString() },
-    SESSION_REDIS_TTL_SECONDS
-  );
-
-  const cookieStore = await cookies();
-  cookieStore.set(SESSION_COOKIE_NAME, rawToken, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.LANOS_SECURE_COOKIES === "true" || process.env.VERCEL === "1",
-    path: "/",
-    expires: expiresAt,
-  });
-
-  return rawToken;
-}
-
-export async function clearCurrentSession(): Promise<void> {
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (rawToken) {
-    const tokenHash = hashToken(rawToken);
-    const sql = await getDb();
-    await sql`DELETE FROM sessions WHERE token_hash = ${tokenHash}`;
-    await redisDel(sessionCacheKey(tokenHash));
-  }
-  cookieStore.delete(SESSION_COOKIE_NAME);
-}
-
-export async function revokeAllSessionsForStudent(
-  studentId: string,
-  exceptCurrentTokenHash?: string
-): Promise<number> {
-  const sql = await getDb();
-  const rows = exceptCurrentTokenHash
-    ? await sql`
-        SELECT token_hash FROM sessions
-        WHERE student_id = ${studentId} AND token_hash <> ${exceptCurrentTokenHash}
-      `
-    : await sql`SELECT token_hash FROM sessions WHERE student_id = ${studentId}`;
-
-  if (exceptCurrentTokenHash) {
-    await sql`
-      DELETE FROM sessions
-      WHERE student_id = ${studentId} AND token_hash <> ${exceptCurrentTokenHash}
-    `;
-  } else {
-    await sql`DELETE FROM sessions WHERE student_id = ${studentId}`;
+  if (existing) {
+    return existing as Record<string, unknown>;
   }
 
-  const keys = rows.map((r) => sessionCacheKey(String(r.token_hash)));
-  if (keys.length > 0) {
-    await redisDel(...keys);
+  if (fetchErr) {
+    // Attempt self-healing profile creation if trigger didn't run
   }
-  return rows.length;
-}
 
-export async function listActiveSessions(studentId: string): Promise<ActiveSessionInfo[]> {
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  const currentHash = rawToken ? hashToken(rawToken) : "";
-  const sql = await getDb();
-
-  const rows = await sql`
-    SELECT id, token_hash, user_agent, last_seen_at, created_at, expires_at
-    FROM sessions
-    WHERE student_id = ${studentId} AND expires_at > NOW()
-    ORDER BY last_seen_at DESC
-    LIMIT 15
-  `;
-
-  return rows.map((r) => ({
-    id: String(r.id),
-    userAgent: String(r.user_agent || "Web Browser"),
-    lastSeenAt: new Date(String(r.last_seen_at)).toISOString(),
-    createdAt: new Date(String(r.created_at)).toISOString(),
-    expiresAt: new Date(String(r.expires_at)).toISOString(),
-    isCurrent: String(r.token_hash) === currentHash,
-  }));
-}
-
-export async function revokeSessionById(studentId: string, sessionId: string): Promise<boolean> {
-  const sql = await getDb();
-  const rows = await sql`
-    DELETE FROM sessions
-    WHERE id = ${sessionId} AND student_id = ${studentId}
-    RETURNING token_hash
-  `;
-  if (rows.length === 0) return false;
-  await redisDel(sessionCacheKey(String(rows[0].token_hash)));
-  return true;
-}
-
-export async function getCurrentTokenHash(): Promise<string | null> {
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  return rawToken ? hashToken(rawToken) : null;
-}
-
-export async function createAuthToken(params: {
-  studentId: string;
-  tokenType: AuthTokenType;
-  targetEmail: string;
-  ttlHours: number;
-}): Promise<string> {
-  const sql = await getDb();
-  const rawToken = crypto.randomBytes(32).toString("base64url");
-  const tokenHash = hashToken(rawToken);
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + params.ttlHours * 3600 * 1000);
-
-  // Invalidate prior unused tokens of same type for this student
-  await sql`
-    UPDATE auth_tokens
-    SET used_at = ${now.toISOString()}
-    WHERE student_id = ${params.studentId}
-      AND token_type = ${params.tokenType}
-      AND used_at IS NULL
-  `;
-
-  await sql`
-    INSERT INTO auth_tokens (id, student_id, token_type, token_hash, target_email, expires_at, created_at)
-    VALUES (
-      ${crypto.randomUUID()},
-      ${params.studentId},
-      ${params.tokenType},
-      ${tokenHash},
-      ${params.targetEmail.toLowerCase()},
-      ${expiresAt.toISOString()},
-      ${now.toISOString()}
-    )
-  `;
-
-  return rawToken;
-}
-
-export async function inspectAuthToken(
-  rawToken: string,
-  expectedType: AuthTokenType
-): Promise<{ studentId: string; targetEmail: string } | null> {
-  const sql = await getDb();
-  const tokenHash = hashToken(rawToken);
-  const rows = await sql`
-    SELECT student_id, target_email, expires_at, used_at
-    FROM auth_tokens
-    WHERE token_hash = ${tokenHash} AND token_type = ${expectedType}
-    LIMIT 1
-  `;
-  if (rows.length === 0) return null;
-  const row = rows[0];
-  if (row.used_at) return null;
-  if (new Date(String(row.expires_at)).getTime() < Date.now()) return null;
-  return {
-    studentId: String(row.student_id),
-    targetEmail: String(row.target_email),
-  };
-}
-
-export async function consumeAuthToken(
-  rawToken: string,
-  expectedType: AuthTokenType
-): Promise<{ studentId: string; targetEmail: string } | null> {
-  const sql = await getDb();
-  const tokenHash = hashToken(rawToken);
-  const now = new Date().toISOString();
-
-  const rows = await sql`
-    UPDATE auth_tokens
-    SET used_at = ${now}
-    WHERE token_hash = ${tokenHash}
-      AND token_type = ${expectedType}
-      AND used_at IS NULL
-      AND expires_at > NOW()
-    RETURNING student_id, target_email
-  `;
-
-  if (rows.length === 0) return null;
-  return {
-    studentId: String(rows[0].student_id),
-    targetEmail: String(rows[0].target_email),
-  };
-}
-
-export async function recordFailedLogin(studentId: string): Promise<{
-  lockedUntil: string | null;
-  attempts: number;
-}> {
-  const sql = await getDb();
-  const rows = await sql`
-    SELECT failed_login_attempts FROM students WHERE id = ${studentId} LIMIT 1
-  `;
-  const nextAttempts = Number(rows[0]?.failed_login_attempts || 0) + 1;
-  const lockedUntil =
-    nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS
-      ? new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000).toISOString()
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const provider = String(user.app_metadata?.provider || "email");
+  const rawName =
+    (typeof meta.name === "string" && meta.name.trim()) ||
+    (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+    (user.email ? user.email.split("@")[0] : "LANOS Student");
+  const rawAge = Number(meta.age);
+  const age = Number.isFinite(rawAge) ? Math.max(6, Math.min(19, Math.round(rawAge))) : 15;
+  const ageGroup = deriveAgeGroup(age);
+  const academicLevel =
+    typeof meta.academic_level === "string" && meta.academic_level.trim()
+      ? meta.academic_level.trim()
+      : "Class 10 / Klasse 10";
+  const board =
+    typeof meta.board === "string" && meta.board.trim() ? meta.board.trim() : "CBSE";
+  const preferredLanguage =
+    typeof meta.preferred_language === "string" && meta.preferred_language.trim()
+      ? meta.preferred_language.trim()
+      : "Auto";
+  const parentEmail =
+    typeof meta.parent_email === "string" && meta.parent_email.trim()
+      ? meta.parent_email.trim().toLowerCase()
       : null;
+  const avatarUrl =
+    (typeof meta.avatar_url === "string" && meta.avatar_url.trim()) ||
+    (typeof meta.picture === "string" && meta.picture.trim()) ||
+    null;
 
-  await sql`
-    UPDATE students
-    SET failed_login_attempts = ${nextAttempts},
-        locked_until = ${lockedUntil},
-        updated_at = NOW()
-    WHERE id = ${studentId}
-  `;
+  const { data: inserted } = await supabase
+    .from("students")
+    .upsert(
+      {
+        id: user.id,
+        name: rawName.slice(0, 80),
+        email: (user.email || "").toLowerCase(),
+        avatar_url: avatarUrl,
+        auth_provider: provider,
+        age,
+        academic_level: academicLevel.slice(0, 60),
+        board: board.slice(0, 60),
+        age_group: ageGroup,
+        email_verified: Boolean(user.email_confirmed_at),
+        email_verified_at: user.email_confirmed_at ?? null,
+        parent_email: parentEmail,
+        parental_consent_status: age < 16 ? "pending" : "not_required",
+        parental_consent_verified: age >= 16,
+        preferred_language: preferredLanguage.slice(0, 60),
+        onboarding_completed: Boolean(meta.onboarding_completed),
+      },
+      { onConflict: "id" }
+    )
+    .select("*")
+    .maybeSingle();
 
-  return { lockedUntil, attempts: nextAttempts };
+  return (inserted as Record<string, unknown> | null) ?? null;
 }
 
-export async function resetFailedLogin(studentId: string): Promise<void> {
-  const sql = await getDb();
-  await sql`
-    UPDATE students
-    SET failed_login_attempts = 0, locked_until = NULL, updated_at = NOW()
-    WHERE id = ${studentId}
-  `;
-}
+export async function buildStudentProfile(
+  supabase: SupabaseClient,
+  user: User
+): Promise<StudentProfile | null> {
+  const row = await ensureStudentRow(supabase, user);
+  if (!row) return null;
 
-export async function buildStudentProfile(studentId: string): Promise<StudentProfile | null> {
-  const sql = await getDb();
-  const rows = await sql`
-    SELECT id, name, email, role, age, academic_level, board, age_group,
-           email_verified, parent_email, parental_consent_status, parental_consent_verified,
-           preferred_language, notifications_enabled, difficulty_level, streak_days,
-           subjects_studied_json, topics_attempted_json, created_at
-    FROM students
-    WHERE id = ${studentId}
-    LIMIT 1
-  `;
+  const studentId = user.id;
 
-  if (rows.length === 0) return null;
-  const row = rows[0];
-
-  const [examStatsRows, retentionStatsRows] = await Promise.all([
-    sql`
-      SELECT COUNT(*)::int AS tests_taken, COALESCE(AVG(percentage), 0)::float AS avg_score
-      FROM exams
-      WHERE student_id = ${studentId} AND status = 'submitted'
-    `,
-    sql`
-      SELECT COALESCE(AVG(retention_score), 75)::float AS avg_retention
-      FROM retention_records
-      WHERE student_id = ${studentId}
-    `,
+  const [examsRes, retentionRes] = await Promise.all([
+    supabase
+      .from("exams")
+      .select("percentage")
+      .eq("student_id", studentId)
+      .eq("status", "submitted"),
+    supabase
+      .from("retention_records")
+      .select("retention_score")
+      .eq("student_id", studentId),
   ]);
 
-  const examStats = examStatsRows[0] as { tests_taken?: number; avg_score?: number } | undefined;
-  const retentionStats = retentionStatsRows[0] as { avg_retention?: number } | undefined;
+  const submittedExams = examsRes.data ?? [];
+  const testsTaken = submittedExams.length;
+  const avgScore =
+    testsTaken > 0
+      ? Math.round(
+          submittedExams.reduce((sum, e) => sum + Number(e.percentage || 0), 0) / testsTaken
+        )
+      : 0;
+
+  const retRows = retentionRes.data ?? [];
+  const retentionScore =
+    retRows.length > 0
+      ? Math.round(
+          retRows.reduce((sum, r) => sum + Number(r.retention_score || 75), 0) / retRows.length
+        )
+      : 75;
 
   const age = Math.max(6, Math.min(19, Number(row.age || 15)));
   const subjectsStudied = parseJsonCol<string[]>(row.subjects_studied_json, []);
@@ -367,77 +160,44 @@ export async function buildStudentProfile(studentId: string): Promise<StudentPro
 
   return {
     id: String(row.id),
-    name: String(row.name),
-    email: String(row.email),
-    initials: getInitials(String(row.name)),
+    name: String(row.name || "LANOS Student"),
+    email: String(row.email || user.email || ""),
+    initials: getInitials(String(row.name || user.email || "ST")),
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+    authProvider: String(row.auth_provider || user.app_metadata?.provider || "email"),
+    onboardingCompleted: Boolean(row.onboarding_completed),
     role: (row.role as UserRole) || "student",
     age,
     academicLevel: String(row.academic_level || "Class 10 / Klasse 10"),
     board: String(row.board || "CBSE"),
     ageGroup: (row.age_group as StudentProfile["ageGroup"]) || deriveAgeGroup(age),
-    emailVerified: Boolean(row.email_verified),
+    emailVerified: Boolean(user.email_confirmed_at) || Boolean(row.email_verified),
     parentEmail: row.parent_email ? String(row.parent_email) : null,
     parentalConsentStatus:
       (row.parental_consent_status as ParentalConsentStatus) || "not_required",
     parentalConsentVerified: Boolean(row.parental_consent_verified),
     preferredLanguage: String(row.preferred_language || "Auto"),
-    notificationsEnabled: Boolean(row.notifications_enabled),
+    notificationsEnabled: row.notifications_enabled !== false,
     difficultyLevel: (row.difficulty_level as DifficultyLevel) || "standard",
     streakDays: Number(row.streak_days || 1),
-    testsTaken: Number(examStats?.tests_taken || 0),
-    avgScore: Math.round(Number(examStats?.avg_score || 0)),
-    retentionScore: Math.round(Number(retentionStats?.avg_retention || 75)),
+    testsTaken,
+    avgScore,
+    retentionScore,
     subjectsStudied,
     topicsAttempted,
-    createdAt: new Date(String(row.created_at)).toISOString(),
+    createdAt: new Date(String(row.created_at || new Date().toISOString())).toISOString(),
   };
 }
 
 export async function getCurrentStudent(): Promise<StudentProfile | null> {
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (!rawToken) return null;
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
 
-  const tokenHash = hashToken(rawToken);
-
-  // Fast-path: check short-lived Redis session cache (always invalidated on logout/revocation)
-  const cached = await redisGetJson<{ studentId: string; expiresAt: string }>(
-    sessionCacheKey(tokenHash)
-  );
-  if (cached && new Date(cached.expiresAt).getTime() > Date.now()) {
-    return buildStudentProfile(cached.studentId);
-  }
-
-  const sql = await getDb();
-  const rows = await sql`
-    SELECT student_id, expires_at
-    FROM sessions
-    WHERE token_hash = ${tokenHash}
-    LIMIT 1
-  `;
-
-  if (rows.length === 0) return null;
-  const session = rows[0];
-  const expiresMs = new Date(String(session.expires_at)).getTime();
-
-  if (expiresMs < Date.now()) {
-    await sql`DELETE FROM sessions WHERE token_hash = ${tokenHash}`;
-    await redisDel(sessionCacheKey(tokenHash));
-    return null;
-  }
-
-  const studentId = String(session.student_id);
-  // Refresh last_seen_at & populate Redis cache
-  await Promise.all([
-    sql`UPDATE sessions SET last_seen_at = NOW() WHERE token_hash = ${tokenHash}`,
-    redisSetJson(
-      sessionCacheKey(tokenHash),
-      { studentId, expiresAt: new Date(expiresMs).toISOString() },
-      SESSION_REDIS_TTL_SECONDS
-    ),
-  ]);
-
-  return buildStudentProfile(studentId);
+  if (error || !user) return null;
+  return buildStudentProfile(supabase, user);
 }
 
 export async function touchStudentActivity(
@@ -445,20 +205,18 @@ export async function touchStudentActivity(
   subject?: string,
   topic?: string
 ): Promise<void> {
-  const sql = await getDb();
-  const rows = await sql`
-    SELECT streak_days, last_active_date, subjects_studied_json, topics_attempted_json
-    FROM students
-    WHERE id = ${studentId}
-    LIMIT 1
-  `;
+  const supabase = await createClient();
+  const { data: row } = await supabase
+    .from("students")
+    .select("streak_days, last_active_date, subjects_studied_json, topics_attempted_json")
+    .eq("id", studentId)
+    .maybeSingle();
 
-  if (rows.length === 0) return;
-  const row = rows[0];
+  if (!row) return;
 
   const today = new Date().toISOString().slice(0, 10);
   let streak = Number(row.streak_days || 1);
-  const lastDate = String(row.last_active_date || today);
+  const lastDate = String(row.last_active_date || today).slice(0, 10);
   if (lastDate !== today) {
     const prev = new Date(lastDate);
     const curr = new Date(today);
@@ -471,13 +229,13 @@ export async function touchStudentActivity(
   if (subject && subject.trim()) subjects.add(subject.trim());
   if (topic && topic.trim()) topics.add(topic.trim());
 
-  await sql`
-    UPDATE students
-    SET streak_days = ${streak},
-        last_active_date = ${today},
-        subjects_studied_json = ${JSON.stringify(Array.from(subjects).slice(-25))}::jsonb,
-        topics_attempted_json = ${JSON.stringify(Array.from(topics).slice(-40))}::jsonb,
-        updated_at = NOW()
-    WHERE id = ${studentId}
-  `;
+  await supabase
+    .from("students")
+    .update({
+      streak_days: streak,
+      last_active_date: today,
+      subjects_studied_json: Array.from(subjects).slice(-25),
+      topics_attempted_json: Array.from(topics).slice(-40),
+    })
+    .eq("id", studentId);
 }

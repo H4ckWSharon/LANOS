@@ -10,16 +10,19 @@ export interface StudentProfile {
   name: string;
   email: string;
   initials: string;
+  avatarUrl: string | null;
+  authProvider: string;
+  onboardingCompleted: boolean;
   role: UserRole;
   age: number; // Exact student age (6-19)
-  academicLevel: string; // e.g., "Class 10", "Klasse 9 (Gymnasium)", "Grade 6"
+  academicLevel: string; // e.g., "Class 10 / Klasse 10"
   board: string; // e.g., "CBSE", "SCERT Kerala", "German Gymnasium", "IB"
   ageGroup: "under_13" | "13_to_15" | "16_to_19";
   emailVerified: boolean;
   parentEmail: string | null;
   parentalConsentStatus: ParentalConsentStatus;
   parentalConsentVerified: boolean;
-  preferredLanguage: string; // "Auto" or any world language e.g. "Deutsch", "English", "മലയാളം (Malayalam)"
+  preferredLanguage: string; // "Auto" or any world language
   notificationsEnabled: boolean;
   difficultyLevel: DifficultyLevel;
   streakDays: number;
@@ -29,15 +32,6 @@ export interface StudentProfile {
   subjectsStudied: string[];
   topicsAttempted: string[];
   createdAt: string;
-}
-
-export interface ActiveSessionInfo {
-  id: string;
-  userAgent: string;
-  lastSeenAt: string;
-  createdAt: string;
-  expiresAt: string;
-  isCurrent: boolean;
 }
 
 export interface ThinkOption {
@@ -64,6 +58,8 @@ export interface ThinkInteractionMessage {
 export interface ThinkSessionPublic {
   id: string;
   mode: "think";
+  isTemporary?: boolean;
+  ephemeralToken?: string;
   originalInput: string;
   topic: string;
   subject: string;
@@ -102,9 +98,6 @@ export interface ThinkChallengeProtected {
   mastery_explanation: string;
 }
 
-/**
- * Matches the supplied Exam JSON Schema reference images for protected server storage.
- */
 export interface ExamQuestionProtected {
   question_id: string;
   question: string;

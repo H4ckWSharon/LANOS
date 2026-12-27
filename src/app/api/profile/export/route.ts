@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
 import { handleApiError, requireStudent } from "@/lib/api-helpers";
 
 export const runtime = "nodejs";
@@ -12,36 +12,42 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const sql = await getDb();
+    const supabase = await createClient();
     const id = auth.student.id;
 
-    const [thinkSessions, exams, studyGuides, knowledgeGaps] = await Promise.all([
-      sql`
-        SELECT id, topic, subject, question, attempts_count, solved, created_at
-        FROM think_sessions WHERE student_id = ${id} ORDER BY created_at DESC
-      `,
-      sql`
-        SELECT id, exam_title, topic, subject, total_questions, status, score, percentage, started_at, submitted_at
-        FROM exams WHERE student_id = ${id} ORDER BY started_at DESC
-      `,
-      sql`
-        SELECT id, title, topic, subject, difficulty_level, knowledge_check_passed, created_at
-        FROM study_guides WHERE student_id = ${id} ORDER BY created_at DESC
-      `,
-      sql`
-        SELECT subject, topic, concept, gap_type, severity, mastery_score, resolved, last_seen_at
-        FROM knowledge_gaps WHERE student_id = ${id} ORDER BY last_seen_at DESC
-      `,
+    const [thinkRes, examsRes, studyRes, gapsRes] = await Promise.all([
+      supabase
+        .from("think_sessions")
+        .select("id, topic, subject, question, attempts_count, solved, created_at")
+        .eq("student_id", id)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("exams")
+        .select(
+          "id, exam_title, topic, subject, total_questions, status, score, percentage, started_at, submitted_at"
+        )
+        .eq("student_id", id)
+        .order("started_at", { ascending: false }),
+      supabase
+        .from("study_guides")
+        .select("id, title, topic, subject, difficulty_level, knowledge_check_passed, created_at")
+        .eq("student_id", id)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("knowledge_gaps")
+        .select("subject, topic, concept, gap_type, severity, mastery_score, resolved, last_seen_at")
+        .eq("student_id", id)
+        .order("last_seen_at", { ascending: false }),
     ]);
 
     const payload = {
       exportedAt: new Date().toISOString(),
-      platform: "LANOS v2.0",
+      platform: "LANOS v3.0 (Supabase)",
       studentProfile: auth.student,
-      thinkSessions,
-      exams,
-      studyGuides,
-      knowledgeGaps,
+      thinkSessions: thinkRes.data ?? [],
+      exams: examsRes.data ?? [],
+      studyGuides: studyRes.data ?? [],
+      knowledgeGaps: gapsRes.data ?? [],
     };
 
     return new NextResponse(JSON.stringify(payload, null, 2), {

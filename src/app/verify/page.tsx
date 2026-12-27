@@ -4,10 +4,11 @@ import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, ShieldCheck, AlertCircle, Lock, ArrowLeft } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 
 function VerifyContent() {
   const params = useSearchParams();
-  const type = params.get("type") || "email";
+  const type = params.get("type") || "consent";
   const token = params.get("token") || "";
 
   const [status, setStatus] = useState<"loading" | "ready" | "success" | "error">("loading");
@@ -26,29 +27,17 @@ function VerifyContent() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!token) {
-      setStatus("error");
-      setMessage("Missing verification token. Please use the full link from LANOS.");
+    if (type === "reset") {
+      setStatus("ready");
       return;
     }
 
-    if (type === "email") {
-      fetch("/api/auth/verify-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token }),
-      })
-        .then(async (r) => {
-          const data = await r.json();
-          if (!r.ok) throw new Error(data.error || "Email verification failed.");
-          setStatus("success");
-          setMessage(data.message || "Email verified successfully!");
-        })
-        .catch((err) => {
-          setStatus("error");
-          setMessage(err instanceof Error ? err.message : "Email verification failed.");
-        });
-    } else if (type === "consent") {
+    if (type === "consent") {
+      if (!token) {
+        setStatus("error");
+        setMessage("Missing parental consent token. Please open the full link from LANOS.");
+        return;
+      }
       fetch(`/api/auth/verify-consent?token=${encodeURIComponent(token)}`)
         .then(async (r) => {
           const data = await r.json();
@@ -60,12 +49,11 @@ function VerifyContent() {
           setStatus("error");
           setMessage(err instanceof Error ? err.message : "Consent link invalid.");
         });
-    } else if (type === "reset") {
-      setStatus("ready");
-    } else {
-      setStatus("error");
-      setMessage("Unknown verification link type.");
+      return;
     }
+
+    setStatus("success");
+    setMessage("Your account verification is complete! You can continue to LANOS.");
   }, [type, token]);
 
   const handleApproveConsent = async (e: React.FormEvent) => {
@@ -100,18 +88,19 @@ function VerifyContent() {
       setMessage("Passwords do not match.");
       return;
     }
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setMessage("Password must be at least 8 characters with letters and numbers.");
+      return;
+    }
+
     setSubmitting(true);
     setMessage("");
     try {
-      const res = await fetch("/api/auth/reset-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, newPassword }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Password reset failed.");
+      const supabase = createClient();
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw new Error(error.message);
       setStatus("success");
-      setMessage(data.message);
+      setMessage("Your password has been updated securely.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Password reset failed.");
     } finally {
@@ -186,7 +175,7 @@ function VerifyContent() {
                 {consentInfo.age})
               </div>
               <div>
-                <span className="text-[#88889C]">Class & Curriculum: </span>
+                <span className="text-[#88889C]">Class &amp; Curriculum: </span>
                 <strong className="text-white">
                   {consentInfo.academicLevel} · {consentInfo.board}
                 </strong>
@@ -199,8 +188,8 @@ function VerifyContent() {
 
             <p className="text-[12.5px] text-[#9A9AAE] leading-relaxed">
               LANOS AI is a child-safe independent thinking platform (no direct copy-paste answers,
-              no ads, private encrypted records, GDPR-compliant export & deletion at any time). By
-              confirming below, you consent as parent or legal guardian to this student&apos;s
+              no ads, private encrypted records, GDPR-compliant export &amp; deletion at any time).
+              By confirming below, you consent as parent or legal guardian to this student&apos;s
               learning account.
             </p>
 
@@ -235,8 +224,7 @@ function VerifyContent() {
               <h1 className="text-[19px] font-semibold text-white">Set a New Password</h1>
             </div>
             <p className="text-[12.5px] text-[#9A9AAE]">
-              Choose a strong password (at least 8 characters with letters and numbers). All active
-              sessions on other devices will be signed out.
+              Choose a strong password (at least 8 characters with letters and numbers).
             </p>
 
             <div>

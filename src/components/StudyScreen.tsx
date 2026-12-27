@@ -13,6 +13,8 @@ import {
   Layers,
   BookMarked,
   SlidersHorizontal,
+  Trash2,
+  X,
 } from "lucide-react";
 import { ChatBar } from "./ChatBar";
 import type { KnowledgeGapRecord, OptionId, StudyGuidePublic } from "@/lib/types";
@@ -24,6 +26,7 @@ interface StudyScreenProps {
   onConsumePendingTopic?: () => void;
   refreshKey: number;
   onActivityRecorded: () => void;
+  onGuideDeleted?: (id: string) => void;
 }
 
 const OPTION_KEYS: OptionId[] = ["A", "B", "C", "D"];
@@ -43,6 +46,7 @@ export function StudyScreen({
   onConsumePendingTopic,
   refreshKey,
   onActivityRecorded,
+  onGuideDeleted,
 }: StudyScreenProps) {
   const [guides, setGuides] = useState<StudyGuidePublic[]>([]);
   const [gaps, setGaps] = useState<KnowledgeGapRecord[]>([]);
@@ -56,6 +60,8 @@ export function StudyScreen({
   const [selfResponse, setSelfResponse] = useState("");
   const [evaluatingSelf, setEvaluatingSelf] = useState(false);
   const [checkingKc, setCheckingKc] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadStudyList = () => {
@@ -193,6 +199,26 @@ export function StudyScreen({
     }
   };
 
+  const handleDeleteGuide = async (guideId: string) => {
+    setDeletingId(guideId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/study/${guideId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not delete study guide.");
+      setGuides((prev) => prev.filter((g) => g.id !== guideId));
+      setConfirmDeleteId(null);
+      if (activeGuide?.id === guideId) {
+        onGuideChange(null);
+      }
+      onGuideDeleted?.(guideId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-black">
       <div className="flex-1 overflow-y-auto lanos-scroll px-4 pt-2 pb-4">
@@ -292,37 +318,82 @@ export function StudyScreen({
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredGuides.map((guide) => (
-                  <button
-                    key={guide.id}
-                    type="button"
-                    onClick={() => onGuideChange(guide)}
-                    className="w-full text-left rounded-2xl bg-[#121216] border border-[#24242D] hover:border-[#3E3E50] p-4 space-y-2.5 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#5848FF]/20 text-[11.5px] font-medium text-[#A9A0FF]">
-                        {guide.subject}
-                      </span>
-                      <span className="text-[11.5px] text-[#7A7A89]">
-                        {relativeDateLabel(guide.updatedAt)}
-                      </span>
-                    </div>
-
-                    <h2 className="text-[16.5px] font-bold text-white leading-snug">
-                      {guide.title}
-                    </h2>
-
-                    <div className="flex items-center justify-between text-[12px] text-[#7E7E8C]">
-                      <span>{guide.chapterLabel}</span>
-                      {guide.knowledgeCheckPassed && (
-                        <span className="inline-flex items-center gap-1 text-[#4ADE80] font-medium">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          Verified
+                {filteredGuides.map((guide) => {
+                  const confirming = confirmDeleteId === guide.id;
+                  const deleting = deletingId === guide.id;
+                  return (
+                    <div
+                      key={guide.id}
+                      className={`rounded-2xl bg-[#121216] border transition-colors p-4 space-y-2.5 ${
+                        confirming
+                          ? "border-[#DC4545]/55 bg-[#1B1215]"
+                          : "border-[#24242D] hover:border-[#3E3E50]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#5848FF]/20 text-[11.5px] font-medium text-[#A9A0FF]">
+                          {guide.subject}
                         </span>
-                      )}
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11.5px] text-[#7A7A89]">
+                            {relativeDateLabel(guide.updatedAt)}
+                          </span>
+                          {confirming ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deleting}
+                                onClick={() => handleDeleteGuide(guide.id)}
+                                className="px-2.5 py-0.5 rounded-full bg-[#DC4545] text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                {deleting ? "…" : "Delete"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deleting}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="p-1 rounded-full bg-[#1E1E28] text-[#A2A2B2] hover:text-white cursor-pointer"
+                                aria-label="Cancel delete"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(guide.id)}
+                              aria-label={`Delete ${guide.title}`}
+                              title="Delete note"
+                              className="p-1 rounded-lg text-[#686878] hover:text-[#FF7878] hover:bg-[#DC4545]/12 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onGuideChange(guide)}
+                        className="w-full text-left space-y-1.5 cursor-pointer"
+                      >
+                        <h2 className="text-[16.5px] font-bold text-white leading-snug">
+                          {guide.title}
+                        </h2>
+
+                        <div className="flex items-center justify-between text-[12px] text-[#7E7E8C]">
+                          <span>{guide.chapterLabel}</span>
+                          {guide.knowledgeCheckPassed && (
+                            <span className="inline-flex items-center gap-1 text-[#4ADE80] font-medium">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Verified
+                            </span>
+                          )}
+                        </div>
+                      </button>
                     </div>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

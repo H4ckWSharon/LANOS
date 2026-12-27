@@ -1,6 +1,6 @@
 /* LANOS Progressive Web App Service Worker (v3 — deploy-safe, zero stale Next.js chunks) */
 
-const CACHE_VERSION = "lanos-pwa-v3";
+const CACHE_VERSION = "lanos-pwa-v4";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const USER_READ_CACHE = `${CACHE_VERSION}-read`;
 
@@ -71,11 +71,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Never cache authentication, verification, waitlist, or GDPR export endpoints
+  // Never cache authentication, OAuth callbacks, temporary chat, verification, waitlist, or GDPR export endpoints
   if (
+    url.pathname.startsWith("/auth/") ||
     url.pathname.startsWith("/api/auth") ||
+    url.pathname.startsWith("/api/think/temp") ||
     url.pathname.startsWith("/api/profile") ||
-    url.pathname.startsWith("/api/waitlist")
+    url.pathname.startsWith("/api/waitlist") ||
+    url.pathname.startsWith("/api/feedback")
   ) {
     return;
   }

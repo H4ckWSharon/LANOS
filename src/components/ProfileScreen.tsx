@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import {
   GraduationCap,
@@ -16,15 +16,16 @@ import {
   Loader2,
   BookOpen,
   Smartphone,
-  Laptop,
   Lock,
   CheckCircle2,
   Copy,
   Check,
+  Trash2,
+  Send,
 } from "lucide-react";
 import { SUPPORTED_LANGUAGES } from "@/lib/languages";
 import { ACADEMIC_LEVEL_OPTIONS, EDUCATION_BOARD_OPTIONS } from "@/lib/pedagogy";
-import type { ActiveSessionInfo, KnowledgeGapRecord, StudentProfile } from "@/lib/types";
+import type { KnowledgeGapRecord, StudentProfile } from "@/lib/types";
 import type { PwaState } from "@/lib/pwa";
 
 interface ProfileScreenProps {
@@ -46,7 +47,9 @@ export function ProfileScreen({
   onStudyGap,
   onLoggedOut,
 }: ProfileScreenProps) {
-  const [modal, setModal] = useState<"board" | "language" | "safety" | "install" | null>(null);
+  const [modal, setModal] = useState<
+    "board" | "language" | "safety" | "help" | "install" | null
+  >(null);
   const [saving, setSaving] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -56,29 +59,22 @@ export function ProfileScreen({
   const [langSearch, setLangSearch] = useState("");
   const [customLangDraft, setCustomLangDraft] = useState("");
 
-  // Security & Sessions modal state
-  const [sessions, setSessions] = useState<ActiveSessionInfo[]>([]);
-  const [loadingSessions, setLoadingSessions] = useState(false);
+  // Security modal state
   const [generatedLink, setGeneratedLink] = useState<{ label: string; url: string } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [securityMsg, setSecurityMsg] = useState<string | null>(null);
   const [securityErr, setSecurityErr] = useState<string | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
-  useEffect(() => {
-    if (modal !== "safety") return;
-    setLoadingSessions(true);
-    setSecurityMsg(null);
-    setSecurityErr(null);
-    fetch("/api/auth/sessions")
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data.sessions)) setSessions(data.sessions);
-      })
-      .catch(() => {})
-      .finally(() => setLoadingSessions(false));
-  }, [modal]);
+  // Help & Feedback modal state (matching Figma 05 · Profile)
+  const [feedbackCategory, setFeedbackCategory] = useState<
+    "general" | "bug" | "feature" | "content"
+  >("general");
+  const [feedbackMessage, setFeedbackMessage] = useState("");
+  const [feedbackStatus, setFeedbackStatus] = useState<string | null>(null);
+  const [feedbackErr, setFeedbackErr] = useState<string | null>(null);
 
   const updateProfile = async (patch: Record<string, unknown>) => {
     setSaving(true);
@@ -119,39 +115,24 @@ export function ProfileScreen({
         body: JSON.stringify({ type }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Unable to generate verification link.");
+      if (!res.ok) throw new Error(data.error || "Unable to send verification request.");
       if (data.alreadyVerified) {
         setSecurityMsg("Already verified.");
       } else if (data.verifyUrl) {
         setGeneratedLink({
-          label: type === "email" ? "Email Verification Link" : "Parent / Guardian Approval Link",
+          label: "Parent / Guardian Approval Link",
           url: data.verifyUrl,
         });
         setSecurityMsg(
           data.delivered
-            ? "Verification email sent! You can also use the link below."
-            : "Verification link ready below."
+            ? "Parental consent email sent! You can also share the link below."
+            : "Parental consent link ready below — share it with your parent or guardian."
         );
       } else {
-        setSecurityMsg("Verification email sent!");
+        setSecurityMsg(data.message || "Verification email sent!");
       }
     } catch (err) {
       setSecurityErr(err instanceof Error ? err.message : "Request failed.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleRevokeOtherSessions = async () => {
-    setSaving(true);
-    setSecurityMsg(null);
-    try {
-      const res = await fetch("/api/auth/sessions", { method: "DELETE" });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.sessions)) {
-        setSessions(data.sessions);
-        setSecurityMsg(`Signed out ${data.revokedCount ?? 0} other session(s).`);
-      }
     } finally {
       setSaving(false);
     }
@@ -166,15 +147,54 @@ export function ProfileScreen({
       const res = await fetch("/api/auth/change-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify({ newPassword }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Password update failed.");
-      setCurrentPassword("");
       setNewPassword("");
       setSecurityMsg(data.message);
     } catch (err) {
       setSecurityErr(err instanceof Error ? err.message : "Password update failed.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") return;
+    setDeletingAccount(true);
+    setSecurityErr(null);
+    try {
+      const res = await fetch("/api/profile", { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not delete account.");
+      onLoggedOut();
+    } catch (err) {
+      setSecurityErr(err instanceof Error ? err.message : "Account deletion failed.");
+      setDeletingAccount(false);
+    }
+  };
+
+  const handleSendFeedback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setFeedbackStatus(null);
+    setFeedbackErr(null);
+    try {
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: feedbackCategory,
+          message: feedbackMessage.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not submit feedback.");
+      setFeedbackMessage("");
+      setFeedbackStatus(data.message || "Thank you for your feedback!");
+    } catch (err) {
+      setFeedbackErr(err instanceof Error ? err.message : "Feedback submission failed.");
     } finally {
       setSaving(false);
     }
@@ -194,9 +214,18 @@ export function ProfileScreen({
       <div className="flex-1 overflow-y-auto lanos-scroll px-4 pt-3 pb-6">
         {/* User Identity Header matching Figma 05 · Profile */}
         <div className="flex items-center gap-4 mb-5">
-          <div className="w-[62px] h-[62px] rounded-full bg-[#5848FF] flex items-center justify-center text-[20px] font-bold text-white shrink-0 shadow-[0_0_24px_rgba(88,72,255,0.42)]">
-            {student.initials}
-          </div>
+          {student.avatarUrl ? (
+            <img
+              src={student.avatarUrl}
+              alt={student.name}
+              referrerPolicy="no-referrer"
+              className="w-[62px] h-[62px] rounded-full object-cover border-2 border-[#5848FF] shrink-0 shadow-[0_0_24px_rgba(88,72,255,0.42)]"
+            />
+          ) : (
+            <div className="w-[62px] h-[62px] rounded-full bg-[#5848FF] flex items-center justify-center text-[20px] font-bold text-white shrink-0 shadow-[0_0_24px_rgba(88,72,255,0.42)]">
+              {student.initials}
+            </div>
+          )}
           <div className="min-w-0">
             <h1 className="text-[20px] font-bold text-white truncate">{student.name}</h1>
             <p className="text-[13px] text-[#7E7E8C] truncate mt-0.5">
@@ -210,7 +239,11 @@ export function ProfileScreen({
                     : "bg-amber-500/10 border-amber-500/30 text-amber-300"
                 }`}
               >
-                {student.emailVerified ? "Email Verified" : "Verify Email"}
+                {student.authProvider === "google"
+                  ? "Google Verified"
+                  : student.emailVerified
+                  ? "Email Verified"
+                  : "Verify Email"}
               </span>
               {student.age < 16 && (
                 <span
@@ -302,11 +335,11 @@ export function ProfileScreen({
           >
             <span className="flex items-center gap-3 text-[14px] text-white">
               <GraduationCap className="w-[18px] h-[18px] text-[#C6C6D4]" strokeWidth={1.8} />
-              Age, class &amp; board
+              Board &amp; class
             </span>
             <span className="flex items-center gap-1.5 text-[12.5px] text-[#7E7E8C] max-w-[165px] truncate">
               <span className="truncate">
-                Age {student.age} · {shortClass}
+                {student.board} · {shortClass}
               </span>
               <ChevronRight className="w-4 h-4 text-[#6B6B79] shrink-0" />
             </span>
@@ -323,7 +356,7 @@ export function ProfileScreen({
           >
             <span className="flex items-center gap-3 text-[14px] text-white">
               <Globe className="w-[18px] h-[18px] text-[#C6C6D4]" strokeWidth={1.8} />
-              Language (All)
+              Language
             </span>
             <span className="flex items-center gap-1.5 text-[12.5px] text-[#7E7E8C] max-w-[165px] truncate">
               <span className="truncate">{student.preferredLanguage}</span>
@@ -351,6 +384,39 @@ export function ProfileScreen({
 
           <button
             type="button"
+            onClick={() => {
+              setFeedbackStatus(null);
+              setFeedbackErr(null);
+              setModal("help");
+            }}
+            className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-[#17171D] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-3 text-[14px] text-white">
+              <HelpCircle className="w-[18px] h-[18px] text-[#C6C6D4]" strokeWidth={1.8} />
+              Help &amp; feedback
+            </span>
+            <ChevronRight className="w-4 h-4 text-[#6B6B79]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSecurityMsg(null);
+              setSecurityErr(null);
+              setDeleteConfirmText("");
+              setModal("safety");
+            }}
+            className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-[#17171D] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-3 text-[14px] text-white">
+              <ShieldCheck className="w-[18px] h-[18px] text-[#C6C6D4]" strokeWidth={1.8} />
+              Security &amp; privacy
+            </span>
+            <ChevronRight className="w-4 h-4 text-[#6B6B79]" />
+          </button>
+
+          <button
+            type="button"
             onClick={async () => {
               if (pwa.isStandalone) return;
               const outcome = await pwa.installApp();
@@ -371,21 +437,9 @@ export function ProfileScreen({
               {!pwa.isStandalone && <ChevronRight className="w-4 h-4 text-[#6B6B79]" />}
             </span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setModal("safety")}
-            className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-[#17171D] transition-colors cursor-pointer"
-          >
-            <span className="flex items-center gap-3 text-[14px] text-white">
-              <HelpCircle className="w-[18px] h-[18px] text-[#C6C6D4]" strokeWidth={1.8} />
-              Security, safety &amp; privacy
-            </span>
-            <ChevronRight className="w-4 h-4 text-[#6B6B79]" />
-          </button>
         </div>
 
-        {/* Separate Coral-Red Log Out Card */}
+        {/* Separate Coral-Red Log Out Card matching Figma 05 · Profile */}
         <button
           type="button"
           disabled={loggingOut}
@@ -400,9 +454,9 @@ export function ProfileScreen({
           <span>Log out</span>
         </button>
 
-        {/* Footer */}
+        {/* Footer matching Figma 05 · Profile */}
         <div className="pt-6 text-center text-[11.5px] text-[#5E5E6C] tracking-wide flex items-center justify-center gap-3">
-          <span>LANOS · v2.0</span>
+          <span>LANOS · v3.0</span>
           <span>·</span>
           <Link href="/" className="hover:text-[#A9A0FF] transition-colors">
             Homepage
@@ -413,13 +467,15 @@ export function ProfileScreen({
       {/* Interactive Dark Sheet Modal */}
       {modal && (
         <div className="absolute inset-0 bg-black/80 backdrop-blur-xs z-30 flex items-end p-3">
-          <div className="w-full max-h-[85%] overflow-y-auto lanos-scroll rounded-3xl bg-[#14141A] border border-[#2A2A36] p-5 space-y-4">
+          <div className="w-full max-h-[86%] overflow-y-auto lanos-scroll rounded-3xl bg-[#14141A] border border-[#2A2A36] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-[16px] font-bold text-white">
                 {modal === "board"
                   ? "Age, Class & Curriculum"
                   : modal === "language"
                   ? "Choose Any Language"
+                  : modal === "help"
+                  ? "Help & Feedback"
                   : modal === "install"
                   ? "Install LANOS App"
                   : "Security, Minor Safety & Privacy"}
@@ -554,13 +610,95 @@ export function ProfileScreen({
               </div>
             )}
 
+            {modal === "help" && (
+              <div className="space-y-3.5 text-[12.5px] text-[#B6B6C6]">
+                <div className="rounded-xl bg-[#0C0C10] border border-[#242430] p-3.5 space-y-1.5 leading-relaxed">
+                  <p className="font-semibold text-white">How LANOS strengthens your thinking</p>
+                  <p>
+                    <strong className="text-[#B8B0FF]">Think:</strong> Every question becomes a
+                    4-option reasoning challenge with the answer hidden until you reason through it.
+                    Use <strong>Temporary chat</strong> anytime for private practice.
+                  </p>
+                  <p>
+                    <strong className="text-[#B8B0FF]">Exam:</strong> Generate 10, 15, or 20
+                    question timed tests and get cognitive gap diagnostics.
+                  </p>
+                  <p>
+                    <strong className="text-[#B8B0FF]">Notes (Study):</strong> 10-step guided
+                    pathways that help you construct answers in your own words.
+                  </p>
+                </div>
+
+                {feedbackStatus && (
+                  <div className="rounded-xl bg-emerald-500/12 border border-emerald-500/35 px-3 py-2 text-emerald-300 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{feedbackStatus}</span>
+                  </div>
+                )}
+                {feedbackErr && (
+                  <div className="rounded-xl bg-red-500/12 border border-red-500/35 px-3 py-2 text-red-300">
+                    {feedbackErr}
+                  </div>
+                )}
+
+                <form onSubmit={handleSendFeedback} className="space-y-2.5">
+                  <p className="font-semibold text-white">Send feedback to the LANOS team</p>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(["general", "feature", "bug", "content"] as const).map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setFeedbackCategory(cat)}
+                        className={`py-1.5 rounded-lg text-[11.5px] capitalize font-medium cursor-pointer ${
+                          feedbackCategory === cat
+                            ? "bg-[#5848FF] text-white"
+                            : "bg-[#0C0C10] border border-[#252532] text-[#A2A2B4]"
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    rows={3}
+                    required
+                    minLength={5}
+                    value={feedbackMessage}
+                    onChange={(e) => setFeedbackMessage(e.target.value)}
+                    placeholder="Share a suggestion, report a bug, or tell us how LANOS helps you study…"
+                    className="w-full rounded-xl bg-[#0C0C10] border border-[#282834] px-3 py-2 text-[12.5px] text-white placeholder-[#707080] focus:outline-none focus:border-[#5848FF] resize-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={saving || feedbackMessage.trim().length < 5}
+                    className="w-full h-10 rounded-full bg-[#5848FF] hover:bg-[#6A5CFF] disabled:opacity-45 text-white font-semibold text-[13px] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {saving ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <>
+                        <Send className="w-3.5 h-3.5" />
+                        Send feedback
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
+            )}
+
             {modal === "install" && (
               <div className="space-y-3 text-[13px] text-[#C8C8D8] leading-relaxed">
                 {pwa.isIosSafari ? (
                   <ol className="space-y-2 list-decimal list-inside">
-                    <li>Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.</li>
-                    <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
-                    <li>Tap <strong>Add</strong> to launch LANOS full-screen like a native app.</li>
+                    <li>
+                      Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.
+                    </li>
+                    <li>
+                      Scroll down and tap <strong>Add to Home Screen</strong>.
+                    </li>
+                    <li>
+                      Tap <strong>Add</strong> to launch LANOS full-screen like a native app.
+                    </li>
                   </ol>
                 ) : (
                   <p>
@@ -593,17 +731,17 @@ export function ProfileScreen({
                     Account Verification &amp; Minor Safety
                   </p>
                   <div className="flex items-center justify-between text-[12px]">
-                    <span>Email ({student.email})</span>
+                    <span className="truncate pr-2">{student.email}</span>
                     {student.emailVerified ? (
-                      <span className="text-emerald-400 font-medium">Verified</span>
+                      <span className="text-emerald-400 font-medium shrink-0">Verified</span>
                     ) : (
                       <button
                         type="button"
                         disabled={saving}
                         onClick={() => handleRequestVerification("email")}
-                        className="text-[#A59BFF] hover:underline cursor-pointer"
+                        className="text-[#A59BFF] hover:underline cursor-pointer shrink-0"
                       >
-                        Get verify link
+                        Resend email
                       </button>
                     )}
                   </div>
@@ -658,81 +796,32 @@ export function ProfileScreen({
                   )}
                 </div>
 
-                {/* Active Sessions */}
-                <div className="rounded-xl bg-[#0C0C10] border border-[#242430] p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="font-semibold text-white flex items-center gap-1.5">
-                      <Laptop className="w-4 h-4 text-[#8F84FF]" />
-                      Active Sessions ({sessions.length})
-                    </p>
-                    {sessions.length > 1 && (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={handleRevokeOtherSessions}
-                        className="text-[11px] text-[#FF8888] hover:underline cursor-pointer"
-                      >
-                        Sign out others
-                      </button>
-                    )}
-                  </div>
-                  {loadingSessions ? (
-                    <p className="text-[11.5px] text-[#7A7A8C]">Loading active devices…</p>
-                  ) : (
-                    <div className="space-y-1.5 max-h-[110px] overflow-y-auto lanos-scroll">
-                      {sessions.map((s) => (
-                        <div
-                          key={s.id}
-                          className="flex items-center justify-between text-[11.5px] bg-[#14141D] rounded-lg px-2.5 py-1.5"
-                        >
-                          <span className="truncate max-w-[210px] text-[#D2D2E2]">
-                            {s.userAgent}
-                          </span>
-                          <span className={s.isCurrent ? "text-emerald-400 shrink-0" : "text-[#7A7A8C] shrink-0"}>
-                            {s.isCurrent ? "This device" : "Active"}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Change Password */}
-                {student.email !== "anjali@lanos.edu" && (
-                  <form
-                    onSubmit={handleChangePassword}
-                    className="rounded-xl bg-[#0C0C10] border border-[#242430] p-3.5 space-y-2"
+                {/* Set / Update Password */}
+                <form
+                  onSubmit={handleChangePassword}
+                  className="rounded-xl bg-[#0C0C10] border border-[#242430] p-3.5 space-y-2"
+                >
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#8F84FF]" />
+                    {student.authProvider === "google" ? "Set Backup Password" : "Change Password"}
+                  </p>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="New password (8+ chars, letter + number)"
+                    className="w-full h-9 rounded-lg bg-[#14141D] border border-[#282836] px-3 text-[12px] text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="w-full h-9 rounded-full bg-[#242438] hover:bg-[#5848FF] text-white font-medium text-[12px] transition-colors cursor-pointer"
                   >
-                    <p className="font-semibold text-white flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5 text-[#8F84FF]" />
-                      Change Password
-                    </p>
-                    <input
-                      type="password"
-                      required
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="Current password"
-                      className="w-full h-9 rounded-lg bg-[#14141D] border border-[#282836] px-3 text-[12px] text-white"
-                    />
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="New password (8+ chars, letter + number)"
-                      className="w-full h-9 rounded-lg bg-[#14141D] border border-[#282836] px-3 text-[12px] text-white"
-                    />
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="w-full h-9 rounded-full bg-[#242438] hover:bg-[#5848FF] text-white font-medium text-[12px] transition-colors cursor-pointer"
-                    >
-                      Update Password
-                    </button>
-                  </form>
-                )}
+                    Update Password
+                  </button>
+                </form>
 
                 {/* GDPR Export */}
                 <a
@@ -743,6 +832,37 @@ export function ProfileScreen({
                   <Download className="w-4 h-4 text-[#A9A0FF]" />
                   Export my learning data (GDPR JSON)
                 </a>
+
+                {/* GDPR Permanent Account Deletion */}
+                <div className="rounded-xl bg-[#1A0F12] border border-[#DC4545]/35 p-3.5 space-y-2">
+                  <p className="font-semibold text-[#FF8C8C] flex items-center gap-1.5">
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Account Permanently
+                  </p>
+                  <p className="text-[11.5px] text-[#C8A6AA] leading-relaxed">
+                    Removes your Supabase Auth user and all Think, Exam, and Study records forever.
+                    Type <strong className="text-white">DELETE</strong> to confirm.
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={deleteConfirmText}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                      placeholder="Type DELETE"
+                      className="flex-1 h-9 rounded-lg bg-[#0C0809] border border-[#3B2026] px-3 text-[12px] text-white uppercase"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        deletingAccount || deleteConfirmText.trim().toUpperCase() !== "DELETE"
+                      }
+                      onClick={handleDeleteAccount}
+                      className="px-4 h-9 rounded-lg bg-[#DC4545] hover:bg-[#EE5555] disabled:opacity-40 text-white text-[12px] font-semibold cursor-pointer"
+                    >
+                      {deletingAccount ? "Deleting…" : "Delete"}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>

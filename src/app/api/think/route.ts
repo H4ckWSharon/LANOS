@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDb } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
 import { CentralOrchestrator, toThinkSessionPublic } from "@/lib/ai/orchestrator";
 import { enforceRateLimit, handleApiError, requireStudent } from "@/lib/api-helpers";
 
@@ -15,15 +15,19 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT * FROM think_sessions
-      WHERE student_id = ${auth.student.id}
-      ORDER BY updated_at DESC
-      LIMIT 30
-    `;
+    const supabase = await createClient();
+    const { data: rows, error } = await supabase
+      .from("think_sessions")
+      .select("*")
+      .eq("student_id", auth.student.id)
+      .order("updated_at", { ascending: false })
+      .limit(30);
 
-    return NextResponse.json({ sessions: rows.map((r) => toThinkSessionPublic(r)) });
+    if (error) throw new Error(error.message);
+
+    return NextResponse.json({
+      sessions: (rows ?? []).map((r) => toThinkSessionPublic(r as Record<string, unknown>)),
+    });
   } catch (err) {
     return handleApiError("api_think_list", err);
   }

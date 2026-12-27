@@ -396,10 +396,16 @@ export function ExamScreen({
           activeExam.evaluation && (
             <div className="space-y-4 pb-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="px-3 py-1 rounded-full bg-[#5848FF]/20 text-[12px] font-medium text-[#A89EFF]">
+                <span className="px-3 py-1 rounded-full bg-[#5848FF]/20 text-[12px] font-medium text-[#A89EFF] truncate max-w-[62%]">
                   {activeExam.academic_label}
                 </span>
-                <span className="text-[11.5px] text-[#8A8A98]">Completed Analysis</span>
+                <button
+                  type="button"
+                  onClick={() => onExamChange(null)}
+                  className="px-3 py-1 rounded-full bg-[#14141B] border border-[#2B2B38] hover:border-[#5848FF] text-[11.5px] font-medium text-[#D6D6E4] hover:text-white cursor-pointer shrink-0"
+                >
+                  New exam
+                </button>
               </div>
 
               {/* Score Hero Card */}

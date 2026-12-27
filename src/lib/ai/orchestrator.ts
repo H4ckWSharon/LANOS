@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
-import { getDb, parseJsonCol } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
+import { parseJsonCol } from "@/lib/db";
+import { decryptProtectedJson, encryptProtectedJson } from "@/lib/crypto";
 import { touchStudentActivity } from "@/lib/auth";
 import { recordAiTelemetry, logServerEvent } from "@/lib/logger";
 import { generateStructuredJson } from "./gemini-client";
@@ -34,7 +36,6 @@ import type {
   OptionId,
   StudentProfile,
   StudyGuidePublic,
-  StudySectionsProtected,
   StudySectionsPublic,
   StudySelfAssessmentEntry,
   ThinkInteractionMessage,
@@ -42,15 +43,61 @@ import type {
   ThinkSessionPublic,
 } from "@/lib/types";
 
+interface ThinkProtectedVault {
+  correct_option: OptionId;
+  misconception_map: Record<OptionId, string>;
+  progressive_hints: [string, string, string];
+  mastery_explanation: string;
+}
+
+interface ExamAnswerVault {
+  correct_answer: OptionId;
+  explanation: string;
+}
+
+interface StudyCheckVault {
+  correct_answer: OptionId;
+  explanation: string;
+}
+
+interface EphemeralThinkState {
+  id: string;
+  studentId: string;
+  expiresAt: number;
+  originalInput: string;
+  topic: string;
+  subject: string;
+  academicLabel: string;
+  question: string;
+  options: ThinkOption[];
+  reasoningPrompt: string;
+  initialNudge: string;
+  difficulty: ThinkSessionPublic["difficulty"];
+  concept: string;
+  vault: ThinkProtectedVault;
+  selectedOption?: OptionId;
+  attemptsCount: number;
+  hintsUsed: number;
+  solved: boolean;
+  revealAnswer: boolean;
+  messages: ThinkInteractionMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+const EPHEMERAL_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+
 /**
  * Strip protected evaluation fields before returning Think session to client.
  */
 export function toThinkSessionPublic(row: Record<string, unknown>): ThinkSessionPublic {
   const revealAnswer = Boolean(row.reveal_answer);
   const solved = Boolean(row.solved);
+
   return {
     id: String(row.id),
     mode: "think",
+    isTemporary: false,
     originalInput: String(row.original_input),
     topic: String(row.topic),
     subject: String(row.subject),
@@ -63,8 +110,10 @@ export function toThinkSessionPublic(row: Record<string, unknown>): ThinkSession
     revealAnswer,
     ...(revealAnswer || solved
       ? {
-          revealedCorrectOption: row.correct_option as OptionId,
-          masteryExplanation: String(row.mastery_explanation),
+          revealedCorrectOption: row.revealed_correct_option as OptionId | undefined,
+          masteryExplanation: row.revealed_mastery_explanation
+            ? String(row.revealed_mastery_explanation)
+            : undefined,
         }
       : {}),
     selectedOption: row.selected_option ? (row.selected_option as OptionId) : undefined,
@@ -77,20 +126,53 @@ export function toThinkSessionPublic(row: Record<string, unknown>): ThinkSession
   };
 }
 
+function toEphemeralThinkPublic(state: EphemeralThinkState): ThinkSessionPublic {
+  const ephemeralToken = encryptProtectedJson(state);
+  return {
+    id: state.id,
+    mode: "think",
+    isTemporary: true,
+    ephemeralToken,
+    originalInput: state.originalInput,
+    topic: state.topic,
+    subject: state.subject,
+    academicLabel: state.academicLabel,
+    question: state.question,
+    options: state.options,
+    reasoningPrompt: state.reasoningPrompt,
+    initialNudge: state.initialNudge,
+    difficulty: state.difficulty,
+    revealAnswer: state.revealAnswer,
+    ...(state.revealAnswer || state.solved
+      ? {
+          revealedCorrectOption: state.vault.correct_option,
+          masteryExplanation: state.vault.mastery_explanation,
+        }
+      : {}),
+    selectedOption: state.selectedOption,
+    attemptsCount: state.attemptsCount,
+    hintsUsed: state.hintsUsed,
+    solved: state.solved,
+    messages: state.messages,
+    createdAt: state.createdAt,
+    updatedAt: state.updatedAt,
+  };
+}
+
 /**
- * Strip protected correct_answer & explanation from Study sections before sending to client.
+ * Study sections already omit protected answer keys in DB; defensively strip here too.
  */
 export function toStudyGuidePublic(row: Record<string, unknown>): StudyGuidePublic {
-  const rawSections = parseJsonCol<StudySectionsProtected>(
+  const rawSections = parseJsonCol<StudySectionsPublic>(
     row.sections_json,
-    {} as StudySectionsProtected
+    {} as StudySectionsPublic
   );
   const publicSections: StudySectionsPublic = {
     ...rawSections,
     knowledge_check: {
-      question: rawSections.knowledge_check.question,
-      options: rawSections.knowledge_check.options,
-      concept: rawSections.knowledge_check.concept,
+      question: rawSections.knowledge_check?.question ?? "",
+      options: rawSections.knowledge_check?.options ?? { A: "", B: "", C: "", D: "" },
+      concept: rawSections.knowledge_check?.concept ?? "",
     },
   };
 
@@ -124,22 +206,25 @@ export async function loadExamSessionPublic(
   examId: string,
   studentId: string
 ): Promise<ExamSessionPublic | null> {
-  const sql = await getDb();
-  const examRows = await sql`
-    SELECT * FROM exams WHERE id = ${examId} AND student_id = ${studentId} LIMIT 1
-  `;
+  const supabase = await createClient();
 
-  if (examRows.length === 0) return null;
-  const examRow = examRows[0];
+  const { data: examRow } = await supabase
+    .from("exams")
+    .select("*")
+    .eq("id", examId)
+    .eq("student_id", studentId)
+    .maybeSingle();
 
-  const qRows = await sql`
-    SELECT question_index, question_id, question_text, options_json, difficulty, concept
-    FROM exam_questions
-    WHERE exam_id = ${examId}
-    ORDER BY question_index ASC
-  `;
+  if (!examRow) return null;
 
-  const questions: ExamQuestionPublic[] = qRows.map((q) => ({
+  const { data: qRows } = await supabase
+    .from("exam_questions")
+    .select("question_index, question_id, question_text, options_json, difficulty, concept")
+    .eq("exam_id", examId)
+    .eq("student_id", studentId)
+    .order("question_index", { ascending: true });
+
+  const questions: ExamQuestionPublic[] = (qRows ?? []).map((q) => ({
     question_id: String(q.question_id),
     question_index: Number(q.question_index),
     question: String(q.question_text),
@@ -163,7 +248,9 @@ export async function loadExamSessionPublic(
     duration_seconds: Number(examRow.duration_seconds),
     status: examRow.status as ExamSessionPublic["status"],
     started_at: new Date(String(examRow.started_at)).toISOString(),
-    submitted_at: examRow.submitted_at ? new Date(String(examRow.submitted_at)).toISOString() : null,
+    submitted_at: examRow.submitted_at
+      ? new Date(String(examRow.submitted_at)).toISOString()
+      : null,
     answers: parseJsonCol<Record<string, OptionId>>(examRow.answers_json, {}),
     questions,
     evaluation: examRow.evaluation_json
@@ -173,13 +260,11 @@ export async function loadExamSessionPublic(
 }
 
 /**
- * CENTRAL AI ORCHESTRATOR (Production v2)
- * Coordinates all 10 agents, validates outputs, enforces mode boundaries,
- * separates protected evaluation data from student-visible DTOs, and persists in Neon Postgres.
+ * CENTRAL AI ORCHESTRATOR (Production v3 · Supabase + Encrypted Answer Vault + Temporary Chat)
  */
 export const CentralOrchestrator = {
   /**
-   * 1. THINK PAGE — Generate a 4-option Thinking Challenge (answer strictly hidden)
+   * 1A. THINK PAGE — Persistent 4-option Thinking Challenge (saved to History)
    */
   async createThinkChallenge(
     student: StudentProfile,
@@ -216,29 +301,46 @@ export const CentralOrchestrator = {
         return { id, text: found.text };
       });
 
-      const id = crypto.randomUUID();
       const now = new Date().toISOString();
       const academicLabel = `${student.academicLevel} · ${challenge.subject}`;
+      const vault: ThinkProtectedVault = {
+        correct_option: challenge.correct_option,
+        misconception_map: challenge.misconception_map,
+        progressive_hints: challenge.progressive_hints,
+        mastery_explanation: challenge.mastery_explanation,
+      };
 
-      const sql = await getDb();
-      const inserted = await sql`
-        INSERT INTO think_sessions
-          (id, student_id, original_input, topic, subject, academic_label, question, options_json,
-           correct_option, reasoning_prompt, initial_nudge, difficulty, concept, misconception_map_json,
-           progressive_hints_json, mastery_explanation, selected_option, attempts_count, hints_used,
-           solved, reveal_answer, messages_json, created_at, updated_at)
-        VALUES (
-          ${id}, ${student.id}, ${rawInput.trim()}, ${challenge.topic}, ${challenge.subject},
-          ${academicLabel}, ${challenge.question}, ${JSON.stringify(orderedOptions)}::jsonb,
-          ${challenge.correct_option}, ${challenge.reasoning_prompt}, ${challenge.initial_nudge},
-          ${challenge.difficulty}, ${challenge.concept},
-          ${JSON.stringify(challenge.misconception_map)}::jsonb,
-          ${JSON.stringify(challenge.progressive_hints)}::jsonb,
-          ${challenge.mastery_explanation},
-          NULL, 0, 0, FALSE, FALSE, '[]'::jsonb, ${now}, ${now}
-        )
-        RETURNING *
-      `;
+      const supabase = await createClient();
+      const { data: inserted, error: insertErr } = await supabase
+        .from("think_sessions")
+        .insert({
+          student_id: student.id,
+          original_input: rawInput.trim(),
+          topic: challenge.topic,
+          subject: challenge.subject,
+          academic_label: academicLabel,
+          question: challenge.question,
+          options_json: orderedOptions,
+          reasoning_prompt: challenge.reasoning_prompt,
+          initial_nudge: challenge.initial_nudge,
+          difficulty: challenge.difficulty,
+          concept: challenge.concept,
+          protected_payload: encryptProtectedJson(vault),
+          selected_option: null,
+          attempts_count: 0,
+          hints_used: 0,
+          solved: false,
+          reveal_answer: false,
+          messages_json: [],
+          created_at: now,
+          updated_at: now,
+        })
+        .select("*")
+        .single();
+
+      if (insertErr || !inserted) {
+        throw new Error(insertErr?.message || "Failed to save thinking challenge.");
+      }
 
       await Promise.all([
         touchStudentActivity(student.id, challenge.subject, challenge.topic),
@@ -254,7 +356,7 @@ export const CentralOrchestrator = {
         }),
       ]);
 
-      return toThinkSessionPublic(inserted[0]);
+      return toThinkSessionPublic(inserted as Record<string, unknown>);
     } catch (err) {
       await recordAiTelemetry({
         studentId: student.id,
@@ -270,7 +372,103 @@ export const CentralOrchestrator = {
   },
 
   /**
-   * 2. THINK PAGE — Evaluate student selection/reasoning Socratically or provide progressive hints
+   * 1B. TEMPORARY THINK CHAT — Ephemeral 4-option challenge (NEVER saved to DB or History!)
+   * Answer key remains AES-256-GCM encrypted in server-only ephemeralToken.
+   */
+  async createTemporaryThinkChallenge(
+    student: StudentProfile,
+    rawInput: string
+  ): Promise<ThinkSessionPublic> {
+    const start = Date.now();
+    const agentsUsed = [
+      Agent10_PersonalisationProgress.name,
+      Agent01_StudentUnderstanding.name,
+      Agent02_ThinkingChallenge.name,
+    ];
+
+    const { profileSummary } = await Agent10_PersonalisationProgress.getLearningContext(
+      student,
+      rawInput
+    );
+    const systemInstruction = Agent02_ThinkingChallenge.buildSystemPrompt(profileSummary);
+    const userPrompt = Agent01_StudentUnderstanding.buildUnderstandingDirective(rawInput, "think");
+
+    try {
+      const result = await generateStructuredJson({
+        systemInstruction,
+        userPrompt,
+        schema: ThinkChallengeSchema,
+        temperature: 0.4,
+        maxOutputTokens: 3072,
+        thinkingLevel: "low",
+        label: "temp_think_challenge",
+      });
+
+      const challenge = result.data;
+      const orderedOptions: ThinkOption[] = (["A", "B", "C", "D"] as OptionId[]).map((id) => {
+        const found = challenge.options.find((o) => o.id === id)!;
+        return { id, text: found.text };
+      });
+
+      const now = new Date().toISOString();
+      const state: EphemeralThinkState = {
+        id: `temp-${crypto.randomUUID()}`,
+        studentId: student.id,
+        expiresAt: Date.now() + EPHEMERAL_TTL_MS,
+        originalInput: rawInput.trim(),
+        topic: challenge.topic,
+        subject: challenge.subject,
+        academicLabel: `${student.academicLevel} · ${challenge.subject}`,
+        question: challenge.question,
+        options: orderedOptions,
+        reasoningPrompt: challenge.reasoning_prompt,
+        initialNudge: challenge.initial_nudge,
+        difficulty: challenge.difficulty,
+        concept: challenge.concept,
+        vault: {
+          correct_option: challenge.correct_option,
+          misconception_map: challenge.misconception_map,
+          progressive_hints: challenge.progressive_hints,
+          mastery_explanation: challenge.mastery_explanation,
+        },
+        attemptsCount: 0,
+        hintsUsed: 0,
+        solved: false,
+        revealAnswer: false,
+        messages: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      // Emit metric only — do NOT persist temporary chat content or user topics to database!
+      await recordAiTelemetry({
+        studentId: null,
+        mode: "think_temp",
+        action: "create_temp_challenge",
+        agentsUsed,
+        latencyMs: Date.now() - start,
+        tokensIn: result.tokensIn,
+        tokensOut: result.tokensOut,
+        validationPassed: true,
+      });
+
+      return toEphemeralThinkPublic(state);
+    } catch (err) {
+      await recordAiTelemetry({
+        studentId: null,
+        mode: "think_temp",
+        action: "create_temp_challenge",
+        agentsUsed,
+        latencyMs: Date.now() - start,
+        validationPassed: false,
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+  },
+
+  /**
+   * 2A. THINK PAGE — Persistent Socratic evaluation & hints
    */
   async evaluateThinkInteraction(
     student: StudentProfile,
@@ -282,29 +480,26 @@ export const CentralOrchestrator = {
     }
   ): Promise<ThinkSessionPublic> {
     const start = Date.now();
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT * FROM think_sessions
-      WHERE id = ${sessionId} AND student_id = ${student.id}
-      LIMIT 1
-    `;
+    const supabase = await createClient();
 
-    if (rows.length === 0) {
+    const { data: row } = await supabase
+      .from("think_sessions")
+      .select("*")
+      .eq("id", sessionId)
+      .eq("student_id", student.id)
+      .maybeSingle();
+
+    if (!row) {
       throw new Error("Thinking session not found.");
     }
-    const row = rows[0];
 
+    const vault = decryptProtectedJson<ThinkProtectedVault>(String(row.protected_payload));
     const options = parseJsonCol<ThinkOption[]>(row.options_json, []);
-    const correctOption = row.correct_option as OptionId;
-    const misconceptionMap = parseJsonCol<Record<OptionId, string>>(
-      row.misconception_map_json,
-      { A: "", B: "", C: "", D: "" }
-    );
-    const progressiveHints = parseJsonCol<[string, string, string]>(
-      row.progressive_hints_json,
-      ["", "", ""]
-    );
+    const correctOption = vault.correct_option;
+    const misconceptionMap = vault.misconception_map;
+    const progressiveHints = vault.progressive_hints;
     const messages = parseJsonCol<ThinkInteractionMessage[]>(row.messages_json, []);
+
     let attemptsCount = Number(row.attempts_count || 0);
     let hintsUsed = Number(row.hints_used || 0);
     let solved = Boolean(row.solved);
@@ -315,7 +510,6 @@ export const CentralOrchestrator = {
 
     const now = new Date().toISOString();
 
-    // Progressive Hint Path (zero extra LLM cost — instant scaffolded hint!)
     if (payload.action === "hint") {
       const nextHintIdx = Math.min(progressiveHints.length - 1, hintsUsed);
       const hintText = progressiveHints[nextHintIdx];
@@ -330,14 +524,19 @@ export const CentralOrchestrator = {
         createdAt: now,
       });
 
-      const updated = await sql`
-        UPDATE think_sessions
-        SET hints_used = ${hintsUsed},
-            messages_json = ${JSON.stringify(messages)}::jsonb,
-            updated_at = ${now}
-        WHERE id = ${sessionId}
-        RETURNING *
-      `;
+      const { data: updated, error: updErr } = await supabase
+        .from("think_sessions")
+        .update({
+          hints_used: hintsUsed,
+          messages_json: messages,
+          updated_at: now,
+        })
+        .eq("id", sessionId)
+        .eq("student_id", student.id)
+        .select("*")
+        .single();
+
+      if (updErr || !updated) throw new Error(updErr?.message || "Failed to update session.");
 
       await recordAiTelemetry({
         studentId: student.id,
@@ -349,10 +548,9 @@ export const CentralOrchestrator = {
         cached: true,
       });
 
-      return toThinkSessionPublic(updated[0]);
+      return toThinkSessionPublic(updated as Record<string, unknown>);
     }
 
-    // Progressive Guided Walkthrough — only unlocked after genuine attempts (Rule 4 & Rule 10)
     if (payload.action === "guided_walkthrough") {
       if (attemptsCount < 2 && hintsUsed < 2) {
         messages.push({
@@ -368,7 +566,7 @@ export const CentralOrchestrator = {
         messages.push({
           id: crypto.randomUUID(),
           role: "lanos",
-          text: `${correctOption} — ${String(row.mastery_explanation)}`,
+          text: `${correctOption} — ${vault.mastery_explanation}`,
           status: "guided_walkthrough",
           createdAt: now,
         });
@@ -385,19 +583,24 @@ export const CentralOrchestrator = {
         });
       }
 
-      const updated = await sql`
-        UPDATE think_sessions
-        SET reveal_answer = ${revealAnswer},
-            messages_json = ${JSON.stringify(messages)}::jsonb,
-            updated_at = ${now}
-        WHERE id = ${sessionId}
-        RETURNING *
-      `;
+      const { data: updated, error: updErr } = await supabase
+        .from("think_sessions")
+        .update({
+          reveal_answer: revealAnswer,
+          revealed_correct_option: revealAnswer ? correctOption : null,
+          revealed_mastery_explanation: revealAnswer ? vault.mastery_explanation : null,
+          messages_json: messages,
+          updated_at: now,
+        })
+        .eq("id", sessionId)
+        .eq("student_id", student.id)
+        .select("*")
+        .single();
 
-      return toThinkSessionPublic(updated[0]);
+      if (updErr || !updated) throw new Error(updErr?.message || "Failed to update session.");
+      return toThinkSessionPublic(updated as Record<string, unknown>);
     }
 
-    // Main Socratic Evaluation Path
     if (!selectedOption) {
       throw new Error("Please select one of the four options (A, B, C, or D) first.");
     }
@@ -518,17 +721,24 @@ export const CentralOrchestrator = {
       createdAt: new Date().toISOString(),
     });
 
-    const updated = await sql`
-      UPDATE think_sessions
-      SET selected_option = ${selectedOption},
-          attempts_count = ${attemptsCount},
-          solved = ${solved},
-          reveal_answer = ${revealAnswer},
-          messages_json = ${JSON.stringify(messages)}::jsonb,
-          updated_at = ${new Date().toISOString()}
-      WHERE id = ${sessionId}
-      RETURNING *
-    `;
+    const { data: updated, error: updErr } = await supabase
+      .from("think_sessions")
+      .update({
+        selected_option: selectedOption,
+        attempts_count: attemptsCount,
+        solved,
+        reveal_answer: revealAnswer,
+        revealed_correct_option: solved || revealAnswer ? correctOption : null,
+        revealed_mastery_explanation: solved || revealAnswer ? vault.mastery_explanation : null,
+        messages_json: messages,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", sessionId)
+      .eq("student_id", student.id)
+      .select("*")
+      .single();
+
+    if (updErr || !updated) throw new Error(updErr?.message || "Failed to save interaction.");
 
     await recordAiTelemetry({
       studentId: student.id,
@@ -541,11 +751,168 @@ export const CentralOrchestrator = {
       validationPassed: true,
     });
 
-    return toThinkSessionPublic(updated[0]);
+    return toThinkSessionPublic(updated as Record<string, unknown>);
   },
 
   /**
-   * 3. EXAM PAGE — Generate a validated 10, 15, or 20-question exam (answer keys hidden)
+   * 2B. TEMPORARY THINK CHAT — Stateless Socratic evaluation (NEVER written to DB/History!)
+   */
+  async evaluateTemporaryThinkInteraction(
+    student: StudentProfile,
+    ephemeralToken: string,
+    payload: {
+      action: "evaluate" | "hint" | "guided_walkthrough";
+      selectedOption?: OptionId;
+      reasoning?: string;
+    }
+  ): Promise<ThinkSessionPublic> {
+    const start = Date.now();
+    let state: EphemeralThinkState;
+    try {
+      state = decryptProtectedJson<EphemeralThinkState>(ephemeralToken);
+    } catch {
+      throw new Error("Temporary thinking session expired or invalid. Please start a new one.");
+    }
+
+    if (state.studentId !== student.id || Date.now() > state.expiresAt) {
+      throw new Error("Temporary thinking session expired. Start a fresh temporary chat.");
+    }
+
+    const now = new Date().toISOString();
+    const correctOption = state.vault.correct_option;
+
+    if (payload.action === "hint") {
+      const nextHintIdx = Math.min(state.vault.progressive_hints.length - 1, state.hintsUsed);
+      const hintText = state.vault.progressive_hints[nextHintIdx];
+      state.hintsUsed = Math.min(state.vault.progressive_hints.length, state.hintsUsed + 1);
+      state.messages.push({
+        id: crypto.randomUUID(),
+        role: "lanos",
+        text: hintText,
+        hintLevel: state.hintsUsed,
+        status: "hint",
+        createdAt: now,
+      });
+      state.updatedAt = now;
+      return toEphemeralThinkPublic(state);
+    }
+
+    if (payload.action === "guided_walkthrough") {
+      if (state.attemptsCount < 2 && state.hintsUsed < 2) {
+        state.messages.push({
+          id: crypto.randomUUID(),
+          role: "lanos",
+          text: "Try reasoning through at least two attempts or hints first so you build real intuition before seeing the guided walkthrough.",
+          followUpQuestion: state.reasoningPrompt,
+          status: "reconsider",
+          createdAt: now,
+        });
+      } else {
+        state.revealAnswer = true;
+        state.messages.push({
+          id: crypto.randomUUID(),
+          role: "lanos",
+          text: `${correctOption} — ${state.vault.mastery_explanation}`,
+          status: "guided_walkthrough",
+          createdAt: now,
+        });
+      }
+      state.updatedAt = now;
+      return toEphemeralThinkPublic(state);
+    }
+
+    const selectedOption = payload.selectedOption ?? state.selectedOption;
+    if (!selectedOption) {
+      throw new Error("Please select one of the four options (A, B, C, or D) first.");
+    }
+
+    const reasoningText = (payload.reasoning ?? "").trim();
+    const isCorrect = selectedOption === correctOption;
+    const needsJustification = isCorrect && reasoningText.length < 6 && state.attemptsCount === 0;
+    state.attemptsCount += 1;
+    state.selectedOption = selectedOption;
+
+    const chosenOptionObj = state.options.find((o) => o.id === selectedOption);
+    state.messages.push({
+      id: crypto.randomUUID(),
+      role: "student",
+      selectedOption,
+      text: reasoningText
+        ? `${selectedOption}: "${chosenOptionObj?.text ?? ""}" — ${reasoningText}`
+        : `${selectedOption}: "${chosenOptionObj?.text ?? ""}"`,
+      createdAt: now,
+    });
+
+    const { profileSummary } = await Agent10_PersonalisationProgress.getLearningContext(
+      student,
+      `${state.question} ${reasoningText}`
+    );
+    const { system, user } = Agent03_CriticalThinking.buildEvaluationPrompt({
+      profileSummary,
+      question: state.question,
+      options: state.options,
+      correctOption,
+      misconceptionForChoice: state.vault.misconception_map[selectedOption] || "",
+      selectedOption,
+      studentReasoning: reasoningText,
+      attemptsCount: state.attemptsCount,
+      isCorrect,
+      needsJustification,
+    });
+
+    const evalRes = await generateStructuredJson({
+      systemInstruction: system,
+      userPrompt: user,
+      schema: ThinkSocraticReplySchema,
+      temperature: 0.35,
+      maxOutputTokens: 1536,
+      thinkingLevel: "low",
+      label: "temp_think_socratic_eval",
+    });
+
+    const reply = evalRes.data;
+    let feedbackText = reply.feedback;
+    let status: ThinkInteractionMessage["status"] = "reconsider";
+
+    if (isCorrect && !needsJustification && reply.reasoning_quality !== "weak") {
+      state.solved = true;
+      state.revealAnswer = true;
+      status = "mastered";
+    } else if (isCorrect && (needsJustification || reply.reasoning_quality === "weak")) {
+      status = "prompt_reasoning";
+      feedbackText = sanitizeSocraticLeak(feedbackText, correctOption);
+    } else {
+      status = "reconsider";
+      feedbackText = sanitizeSocraticLeak(feedbackText, correctOption);
+    }
+
+    state.messages.push({
+      id: crypto.randomUUID(),
+      role: "lanos",
+      text: feedbackText,
+      followUpQuestion: reply.follow_up_question,
+      compareOptions: reply.compare_options ?? undefined,
+      status,
+      createdAt: new Date().toISOString(),
+    });
+    state.updatedAt = new Date().toISOString();
+
+    await recordAiTelemetry({
+      studentId: null,
+      mode: "think_temp",
+      action: "evaluate_temp_interaction",
+      agentsUsed: [Agent03_CriticalThinking.name],
+      latencyMs: Date.now() - start,
+      tokensIn: evalRes.tokensIn,
+      tokensOut: evalRes.tokensOut,
+      validationPassed: true,
+    });
+
+    return toEphemeralThinkPublic(state);
+  },
+
+  /**
+   * 3. EXAM PAGE — Generate validated 10, 15, or 20-question exam (answer keys AES-256-GCM encrypted)
    */
   async generateExam(
     student: StudentProfile,
@@ -586,38 +953,53 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
       });
 
       const payload = result.data;
-      const examId = crypto.randomUUID();
       const now = new Date().toISOString();
       const durationSeconds = questionCount * 90;
       const academicLabel = `${payload.subject} · ${student.academicLevel}`;
 
-      const sql = await getDb();
-      await sql`
-        INSERT INTO exams
-          (id, student_id, exam_title, topic, subject, academic_label, total_questions,
-           duration_seconds, status, answers_json, started_at)
-        VALUES (
-          ${examId}, ${student.id}, ${payload.exam_title}, ${payload.topic}, ${payload.subject},
-          ${academicLabel}, ${payload.total_questions}, ${durationSeconds},
-          'in_progress', '{}'::jsonb, ${now}
-        )
-      `;
+      const supabase = await createClient();
+      const { data: examRow, error: examErr } = await supabase
+        .from("exams")
+        .insert({
+          student_id: student.id,
+          exam_title: payload.exam_title,
+          topic: payload.topic,
+          subject: payload.subject,
+          academic_label: academicLabel,
+          total_questions: payload.total_questions,
+          duration_seconds: durationSeconds,
+          status: "in_progress",
+          answers_json: {},
+          started_at: now,
+        })
+        .select("id")
+        .single();
 
-      // Insert questions cleanly in parallel batches
-      await Promise.all(
-        payload.questions.map((q, idx) =>
-          sql`
-            INSERT INTO exam_questions
-              (id, exam_id, question_index, question_id, question_text, options_json,
-               correct_answer, explanation, difficulty, concept)
-            VALUES (
-              ${crypto.randomUUID()}, ${examId}, ${idx}, ${`Q${idx + 1}`}, ${q.question},
-              ${JSON.stringify(q.options)}::jsonb, ${q.correct_answer}, ${q.explanation},
-              ${q.difficulty}, ${q.concept}
-            )
-          `
-        )
-      );
+      if (examErr || !examRow) {
+        throw new Error(examErr?.message || "Failed to store generated examination.");
+      }
+
+      const examId = String(examRow.id);
+      const questionRows = payload.questions.map((q, idx) => ({
+        exam_id: examId,
+        student_id: student.id,
+        question_index: idx,
+        question_id: `Q${idx + 1}`,
+        question_text: q.question,
+        options_json: q.options,
+        protected_answer: encryptProtectedJson<ExamAnswerVault>({
+          correct_answer: q.correct_answer,
+          explanation: q.explanation,
+        }),
+        difficulty: q.difficulty,
+        concept: q.concept,
+      }));
+
+      const { error: qInsertErr } = await supabase.from("exam_questions").insert(questionRows);
+      if (qInsertErr) {
+        await supabase.from("exams").delete().eq("id", examId).eq("student_id", student.id);
+        throw new Error(qInsertErr.message);
+      }
 
       await Promise.all([
         touchStudentActivity(student.id, payload.subject, payload.topic),
@@ -651,7 +1033,7 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
   },
 
   /**
-   * 4. EXAM PAGE — Submit exam, grade deterministically, run cognitive gap analysis, feed Study Page
+   * 4. EXAM PAGE — Submit exam, decrypt vault server-side, grade deterministically, detect gaps
    */
   async submitExam(
     student: StudentProfile,
@@ -659,27 +1041,36 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     answers: Record<string, OptionId>
   ): Promise<ExamSessionPublic> {
     const start = Date.now();
-    const sql = await getDb();
-    const examRows = await sql`
-      SELECT * FROM exams WHERE id = ${examId} AND student_id = ${student.id} LIMIT 1
-    `;
+    const supabase = await createClient();
 
-    if (examRows.length === 0) {
+    const { data: examRow } = await supabase
+      .from("exams")
+      .select("*")
+      .eq("id", examId)
+      .eq("student_id", student.id)
+      .maybeSingle();
+
+    if (!examRow) {
       throw new Error("Examination not found.");
     }
-    const examRow = examRows[0];
 
     if (examRow.status === "submitted") {
       const existing = await loadExamSessionPublic(examId, student.id);
       if (existing) return existing;
     }
 
-    const qRows = await sql`
-      SELECT * FROM exam_questions WHERE exam_id = ${examId} ORDER BY question_index ASC
-    `;
+    const { data: qRows } = await supabase
+      .from("exam_questions")
+      .select("*")
+      .eq("exam_id", examId)
+      .eq("student_id", student.id)
+      .order("question_index", { ascending: true });
 
-    const protectedQuestions: Array<ExamQuestionProtected & { question_index: number }> = qRows.map(
-      (r) => ({
+    const protectedQuestions: Array<ExamQuestionProtected & { question_index: number }> = (
+      qRows ?? []
+    ).map((r) => {
+      const answerVault = decryptProtectedJson<ExamAnswerVault>(String(r.protected_answer));
+      return {
         question_index: Number(r.question_index),
         question_id: String(r.question_id),
         question: String(r.question_text),
@@ -689,12 +1080,12 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
           C: "",
           D: "",
         }),
-        correct_answer: r.correct_answer as OptionId,
-        explanation: String(r.explanation),
+        correct_answer: answerVault.correct_answer,
+        explanation: answerVault.explanation,
         difficulty: r.difficulty as ExamQuestionProtected["difficulty"],
         concept: String(r.concept),
-      })
-    );
+      };
+    });
 
     const deterministic = Agent08_Evaluation.gradeExamDeterministically(protectedQuestions, answers);
 
@@ -812,7 +1203,6 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
       recommended_study_topics: analysisData.recommended_study_topics,
     };
 
-    // Persist Knowledge Gaps (Agent 4) -> connects Exam directly to Study Page!
     for (const gap of fullReport.knowledge_gaps) {
       await Agent04_KnowledgeGapDetection.recordGap({
         studentId: student.id,
@@ -836,16 +1226,18 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
         incorrectDelta: deterministic.incorrect_answers + deterministic.unanswered_questions,
       }),
       Agent10_PersonalisationProgress.updateAdaptiveDifficulty(student.id, deterministic.percentage),
-      sql`
-        UPDATE exams
-        SET status = 'submitted',
-            answers_json = ${JSON.stringify(answers)}::jsonb,
-            evaluation_json = ${JSON.stringify(fullReport)}::jsonb,
-            score = ${deterministic.total_score},
-            percentage = ${deterministic.percentage},
-            submitted_at = ${submittedAt}
-        WHERE id = ${examId}
-      `,
+      supabase
+        .from("exams")
+        .update({
+          status: "submitted",
+          answers_json: answers,
+          evaluation_json: fullReport,
+          score: deterministic.total_score,
+          percentage: deterministic.percentage,
+          submitted_at: submittedAt,
+        })
+        .eq("id", examId)
+        .eq("student_id", student.id),
       recordAiTelemetry({
         studentId: student.id,
         mode: "exam",
@@ -864,7 +1256,7 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
   },
 
   /**
-   * 5. STUDY PAGE — Generate a 10-step guided discovery study guide (never a direct essay answer)
+   * 5. STUDY PAGE — Generate 10-step guided discovery pathway (knowledge check key encrypted)
    */
   async generateStudyGuide(
     student: StudentProfile,
@@ -872,18 +1264,20 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     sourceGapId?: string | null
   ): Promise<StudyGuidePublic> {
     const start = Date.now();
-    const sql = await getDb();
+    const supabase = await createClient();
 
     let targetedGapFocus: string | undefined;
+    let verifiedSourceGapId: string | null = null;
     if (sourceGapId) {
-      const gapRows = await sql`
-        SELECT concept, recommended_study_focus
-        FROM knowledge_gaps
-        WHERE id = ${sourceGapId} AND student_id = ${student.id}
-        LIMIT 1
-      `;
-      if (gapRows.length > 0) {
-        targetedGapFocus = `${String(gapRows[0].concept)}: ${String(gapRows[0].recommended_study_focus)}`;
+      const { data: gapRow } = await supabase
+        .from("knowledge_gaps")
+        .select("id, concept, recommended_study_focus")
+        .eq("id", sourceGapId)
+        .eq("student_id", student.id)
+        .maybeSingle();
+      if (gapRow) {
+        verifiedSourceGapId = String(gapRow.id);
+        targetedGapFocus = `${String(gapRow.concept)}: ${String(gapRow.recommended_study_focus)}`;
       }
     }
 
@@ -913,22 +1307,44 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
       });
 
       const guide = result.data;
-      const id = crypto.randomUUID();
       const now = new Date().toISOString();
 
-      const inserted = await sql`
-        INSERT INTO study_guides
-          (id, student_id, title, topic, subject, chapter_label, difficulty_level, sections_json,
-           knowledge_check_answer, knowledge_check_explanation, self_assessments_json,
-           knowledge_check_passed, source_gap_id, created_at, updated_at)
-        VALUES (
-          ${id}, ${student.id}, ${guide.title}, ${guide.topic}, ${guide.subject},
-          ${guide.chapter_label}, ${recommendedDifficulty}, ${JSON.stringify(guide)}::jsonb,
-          ${guide.knowledge_check.correct_answer}, ${guide.knowledge_check.explanation},
-          '[]'::jsonb, FALSE, ${sourceGapId ?? null}, ${now}, ${now}
-        )
-        RETURNING *
-      `;
+      // Store ONLY public knowledge check fields inside sections_json; encrypt answer key!
+      const publicSections: StudySectionsPublic = {
+        ...guide,
+        knowledge_check: {
+          question: guide.knowledge_check.question,
+          options: guide.knowledge_check.options,
+          concept: guide.knowledge_check.concept,
+        },
+      };
+
+      const { data: inserted, error: insertErr } = await supabase
+        .from("study_guides")
+        .insert({
+          student_id: student.id,
+          title: guide.title,
+          topic: guide.topic,
+          subject: guide.subject,
+          chapter_label: guide.chapter_label,
+          difficulty_level: recommendedDifficulty,
+          sections_json: publicSections,
+          protected_check: encryptProtectedJson<StudyCheckVault>({
+            correct_answer: guide.knowledge_check.correct_answer,
+            explanation: guide.knowledge_check.explanation,
+          }),
+          self_assessments_json: [],
+          knowledge_check_passed: false,
+          source_gap_id: verifiedSourceGapId,
+          created_at: now,
+          updated_at: now,
+        })
+        .select("*")
+        .single();
+
+      if (insertErr || !inserted) {
+        throw new Error(insertErr?.message || "Failed to save study guide.");
+      }
 
       await Promise.all([
         touchStudentActivity(student.id, guide.subject, guide.topic),
@@ -944,7 +1360,7 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
         }),
       ]);
 
-      return toStudyGuidePublic(inserted[0]);
+      return toStudyGuidePublic(inserted as Record<string, unknown>);
     } catch (err) {
       await recordAiTelemetry({
         studentId: student.id,
@@ -968,18 +1384,18 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     direction: "simplify" | "deepen"
   ): Promise<{ guide: StudyGuidePublic; tutorNote: string }> {
     const start = Date.now();
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT * FROM study_guides WHERE id = ${studyId} AND student_id = ${student.id} LIMIT 1
-    `;
+    const supabase = await createClient();
 
-    if (rows.length === 0) throw new Error("Study guide not found.");
-    const row = rows[0];
+    const { data: row } = await supabase
+      .from("study_guides")
+      .select("*")
+      .eq("id", studyId)
+      .eq("student_id", student.id)
+      .maybeSingle();
 
-    const sections = parseJsonCol<StudySectionsProtected>(
-      row.sections_json,
-      {} as StudySectionsProtected
-    );
+    if (!row) throw new Error("Study guide not found.");
+
+    const sections = parseJsonCol<StudySectionsPublic>(row.sections_json, {} as StudySectionsPublic);
     const currentDifficulty = (row.difficulty_level as DifficultyLevel) || "standard";
     const { profileSummary } = await Agent10_PersonalisationProgress.getLearningContext(
       student,
@@ -1005,7 +1421,7 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
       label: `study_adapt_${direction}`,
     });
 
-    const nextSections: StudySectionsProtected = {
+    const nextSections: StudySectionsPublic = {
       ...sections,
       introduction: adapted.data.adapted_introduction,
       step_by_step_explanation: adapted.data.adapted_steps,
@@ -1014,14 +1430,19 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     };
 
     const now = new Date().toISOString();
-    const updated = await sql`
-      UPDATE study_guides
-      SET difficulty_level = ${adapted.data.difficulty_level},
-          sections_json = ${JSON.stringify(nextSections)}::jsonb,
-          updated_at = ${now}
-      WHERE id = ${studyId}
-      RETURNING *
-    `;
+    const { data: updated, error: updErr } = await supabase
+      .from("study_guides")
+      .update({
+        difficulty_level: adapted.data.difficulty_level,
+        sections_json: nextSections,
+        updated_at: now,
+      })
+      .eq("id", studyId)
+      .eq("student_id", student.id)
+      .select("*")
+      .single();
+
+    if (updErr || !updated) throw new Error(updErr?.message || "Failed to adapt study guide.");
 
     await recordAiTelemetry({
       studentId: student.id,
@@ -1035,13 +1456,13 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     });
 
     return {
-      guide: toStudyGuidePublic(updated[0]),
+      guide: toStudyGuidePublic(updated as Record<string, unknown>),
       tutorNote: adapted.data.tutor_note,
     };
   },
 
   /**
-   * 7. STUDY PAGE — Evaluate student's own-words Self-Assessment (Step 9)
+   * 7. STUDY PAGE — Evaluate own-words Self-Assessment (Step 9)
    */
   async evaluateStudySelfAssessment(
     student: StudentProfile,
@@ -1049,18 +1470,18 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     studentResponse: string
   ): Promise<StudyGuidePublic> {
     const start = Date.now();
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT * FROM study_guides WHERE id = ${studyId} AND student_id = ${student.id} LIMIT 1
-    `;
+    const supabase = await createClient();
 
-    if (rows.length === 0) throw new Error("Study guide not found.");
-    const row = rows[0];
+    const { data: row } = await supabase
+      .from("study_guides")
+      .select("*")
+      .eq("id", studyId)
+      .eq("student_id", student.id)
+      .maybeSingle();
 
-    const sections = parseJsonCol<StudySectionsProtected>(
-      row.sections_json,
-      {} as StudySectionsProtected
-    );
+    if (!row) throw new Error("Study guide not found.");
+
+    const sections = parseJsonCol<StudySectionsPublic>(row.sections_json, {} as StudySectionsPublic);
     const history = parseJsonCol<StudySelfAssessmentEntry[]>(row.self_assessments_json, []);
 
     const { profileSummary } = await Agent10_PersonalisationProgress.getLearningContext(
@@ -1098,13 +1519,18 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     };
 
     history.unshift(entry);
-    const updated = await sql`
-      UPDATE study_guides
-      SET self_assessments_json = ${JSON.stringify(history.slice(0, 8))}::jsonb,
-          updated_at = ${new Date().toISOString()}
-      WHERE id = ${studyId}
-      RETURNING *
-    `;
+    const { data: updated, error: updErr } = await supabase
+      .from("study_guides")
+      .update({
+        self_assessments_json: history.slice(0, 8),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", studyId)
+      .eq("student_id", student.id)
+      .select("*")
+      .single();
+
+    if (updErr || !updated) throw new Error(updErr?.message || "Failed to save assessment.");
 
     if (evalRes.data.understanding_level === "strong") {
       await Promise.all([
@@ -1141,43 +1567,50 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
       validationPassed: true,
     });
 
-    return toStudyGuidePublic(updated[0]);
+    return toStudyGuidePublic(updated as Record<string, unknown>);
   },
 
   /**
-   * 8. STUDY PAGE — Evaluate Knowledge Check (Step 10) & resolve Exam knowledge gaps!
+   * 8. STUDY PAGE — Evaluate Knowledge Check (Step 10)
    */
   async evaluateStudyKnowledgeCheck(
     student: StudentProfile,
     studyId: string,
     selectedOption: OptionId
   ): Promise<{ guide: StudyGuidePublic; correct: boolean; feedback: string }> {
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT * FROM study_guides WHERE id = ${studyId} AND student_id = ${student.id} LIMIT 1
-    `;
+    const supabase = await createClient();
 
-    if (rows.length === 0) throw new Error("Study guide not found.");
-    const row = rows[0];
+    const { data: row } = await supabase
+      .from("study_guides")
+      .select("*")
+      .eq("id", studyId)
+      .eq("student_id", student.id)
+      .maybeSingle();
 
-    const correctAnswer = row.knowledge_check_answer as OptionId;
-    const explanation = String(row.knowledge_check_explanation);
-    const correct = selectedOption === correctAnswer;
+    if (!row) throw new Error("Study guide not found.");
+
+    const checkVault = decryptProtectedJson<StudyCheckVault>(String(row.protected_check));
+    const correct = selectedOption === checkVault.correct_answer;
 
     const feedback = correct
-      ? explanation
+      ? checkVault.explanation
       : "Revisit the Step-by-Step Explanation and Conceptual Understanding above, then test your reasoning again.";
 
     const now = new Date().toISOString();
-    const updated = await sql`
-      UPDATE study_guides
-      SET knowledge_check_passed = ${correct},
-          knowledge_check_selected = ${selectedOption},
-          knowledge_check_feedback = ${feedback},
-          updated_at = ${now}
-      WHERE id = ${studyId}
-      RETURNING *
-    `;
+    const { data: updated, error: updErr } = await supabase
+      .from("study_guides")
+      .update({
+        knowledge_check_passed: correct,
+        knowledge_check_selected: selectedOption,
+        knowledge_check_feedback: feedback,
+        updated_at: now,
+      })
+      .eq("id", studyId)
+      .eq("student_id", student.id)
+      .select("*")
+      .single();
+
+    if (updErr || !updated) throw new Error(updErr?.message || "Failed to update knowledge check.");
 
     await Promise.all([
       Agent09_LearningRetention.recordPerformance({
@@ -1196,7 +1629,7 @@ Generate ALL ${questionCount} distinct questions now. Keep every question academ
     ]);
 
     return {
-      guide: toStudyGuidePublic(updated[0]),
+      guide: toStudyGuidePublic(updated as Record<string, unknown>),
       correct,
       feedback,
     };

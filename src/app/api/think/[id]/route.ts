@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
 import { toThinkSessionPublic } from "@/lib/ai/orchestrator";
 import { handleApiError, requireStudent } from "@/lib/api-helpers";
+import { recordHistoryDeleteMetric } from "@/lib/logger";
 
 export const runtime = "nodejs";
 
@@ -14,19 +15,53 @@ export async function GET(
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await context.params;
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT * FROM think_sessions
-      WHERE id = ${id} AND student_id = ${auth.student.id}
-      LIMIT 1
-    `;
+    const supabase = await createClient();
+    const { data: row } = await supabase
+      .from("think_sessions")
+      .select("*")
+      .eq("id", id)
+      .eq("student_id", auth.student.id)
+      .maybeSingle();
 
-    if (rows.length === 0) {
+    if (!row) {
       return NextResponse.json({ error: "Thinking session not found." }, { status: 404 });
     }
 
-    return NextResponse.json({ session: toThinkSessionPublic(rows[0]) });
+    return NextResponse.json({ session: toThinkSessionPublic(row as Record<string, unknown>) });
   } catch (err) {
     return handleApiError("api_think_get", err);
+  }
+}
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await requireStudent();
+    if (auth.errorResponse) return auth.errorResponse;
+
+    const { id } = await context.params;
+    const supabase = await createClient();
+    const { data: deleted, error } = await supabase
+      .from("think_sessions")
+      .delete()
+      .eq("id", id)
+      .eq("student_id", auth.student.id)
+      .select("id");
+
+    if (error) {
+      recordHistoryDeleteMetric("think", "error");
+      throw new Error(error.message);
+    }
+
+    if (!deleted || deleted.length === 0) {
+      return NextResponse.json({ error: "Thinking session not found." }, { status: 404 });
+    }
+
+    recordHistoryDeleteMetric("think", "success");
+    return NextResponse.json({ deleted: true, id });
+  } catch (err) {
+    return handleApiError("api_think_delete", err);
   }
 }

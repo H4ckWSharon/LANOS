@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDb } from "@/lib/db";
+import { createClient } from "@/lib/supabase/server";
 import { CentralOrchestrator, loadExamSessionPublic } from "@/lib/ai/orchestrator";
 import { enforceRateLimit, handleApiError, requireStudent } from "@/lib/api-helpers";
 
@@ -16,24 +16,26 @@ export async function GET() {
     const auth = await requireStudent();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const sql = await getDb();
-    const rows = await sql`
-      SELECT id, exam_title, topic, subject, academic_label, total_questions, status,
-             score, percentage, started_at, submitted_at
-      FROM exams
-      WHERE student_id = ${auth.student.id}
-      ORDER BY started_at DESC
-      LIMIT 20
-    `;
+    const supabase = await createClient();
+    const { data: rows, error } = await supabase
+      .from("exams")
+      .select(
+        "id, exam_title, topic, subject, academic_label, total_questions, status, score, percentage, started_at, submitted_at"
+      )
+      .eq("student_id", auth.student.id)
+      .order("started_at", { ascending: false })
+      .limit(20);
 
-    const activeRow = rows.find((r) => r.status === "in_progress") ?? rows[0];
+    if (error) throw new Error(error.message);
+    const list = rows ?? [];
+    const activeRow = list.find((r) => r.status === "in_progress") ?? list[0];
     const activeExam = activeRow
       ? await loadExamSessionPublic(String(activeRow.id), auth.student.id)
       : null;
 
     return NextResponse.json({
       activeExam,
-      exams: rows.map((r) => ({
+      exams: list.map((r) => ({
         id: String(r.id),
         exam_title: String(r.exam_title),
         topic: String(r.topic),

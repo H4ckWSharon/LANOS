@@ -1,6 +1,5 @@
-import crypto from "node:crypto";
 import { metric } from "@vercel/functions";
-import { getDb } from "./db";
+import { createClient } from "./supabase/server";
 
 export interface AiLogEntry {
   studentId: string | null;
@@ -37,7 +36,15 @@ export function logServerEvent(
 }
 
 export function recordAuthMetric(
-  event: "register" | "login" | "demo" | "verify_email" | "verify_consent" | "password_reset" | "logout",
+  event:
+    | "register"
+    | "login"
+    | "google_oauth"
+    | "verify_email"
+    | "verify_consent"
+    | "password_reset"
+    | "logout"
+    | "delete_account",
   outcome: "success" | "failure" | "locked"
 ): void {
   try {
@@ -47,9 +54,23 @@ export function recordAuthMetric(
   }
 }
 
-export function recordWaitlistMetric(role: string, outcome: "created" | "duplicate" | "error"): void {
+export function recordWaitlistMetric(
+  role: string,
+  outcome: "created" | "duplicate" | "error"
+): void {
   try {
     metric("lanos.waitlist.signups", 1, { role, outcome });
+  } catch {
+    // Safe no-op
+  }
+}
+
+export function recordHistoryDeleteMetric(
+  mode: "think" | "exam" | "study" | "all",
+  outcome: "success" | "error"
+): void {
+  try {
+    metric("lanos.history.deletes", 1, { mode, outcome });
   } catch {
     // Safe no-op
   }
@@ -71,27 +92,22 @@ export async function recordAiTelemetry(entry: AiLogEntry): Promise<void> {
     // Safe no-op
   }
 
+  if (!entry.studentId) return;
+
   try {
-    const sql = await getDb();
-    await sql`
-      INSERT INTO ai_logs
-        (id, student_id, mode, action, agents_used, latency_ms, tokens_in, tokens_out,
-         validation_passed, cached, error_message, created_at)
-      VALUES (
-        ${crypto.randomUUID()},
-        ${entry.studentId},
-        ${entry.mode},
-        ${entry.action},
-        ${JSON.stringify(entry.agentsUsed)}::jsonb,
-        ${Math.round(entry.latencyMs)},
-        ${entry.tokensIn ?? 0},
-        ${entry.tokensOut ?? 0},
-        ${entry.validationPassed},
-        ${Boolean(entry.cached)},
-        ${entry.errorMessage ?? null},
-        ${new Date().toISOString()}
-      )
-    `;
+    const supabase = await createClient();
+    await supabase.from("ai_logs").insert({
+      student_id: entry.studentId,
+      mode: entry.mode,
+      action: entry.action,
+      agents_used: entry.agentsUsed,
+      latency_ms: Math.round(entry.latencyMs),
+      tokens_in: entry.tokensIn ?? 0,
+      tokens_out: entry.tokensOut ?? 0,
+      validation_passed: entry.validationPassed,
+      cached: Boolean(entry.cached),
+      error_message: entry.errorMessage ?? null,
+    });
   } catch (err) {
     logServerEvent("warn", "ai_telemetry_write_failed", {
       message: err instanceof Error ? err.message : String(err),

@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { updateSession } from "@/lib/supabase/middleware";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**
- * Edge security middleware:
- * - Enforces same-origin CSRF protection on all mutating /api/* routes when Origin header is present.
+ * Edge security & Supabase SSR session middleware:
+ * 1. Enforces same-origin CSRF protection on all mutating /api/* routes when Origin header is present.
+ * 2. Refreshes Supabase Auth session cookies on page & API requests.
  */
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith("/api/") && MUTATING_METHODS.has(request.method)) {
     const origin = request.headers.get("origin");
     const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
@@ -26,9 +28,11 @@ export function middleware(request: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  return await updateSession(request);
 }
 
 export const config = {
-  matcher: ["/api/:path*"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|sw.js|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+  ],
 };
