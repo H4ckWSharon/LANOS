@@ -211,7 +211,10 @@ export function ProfileScreen({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 relative bg-black">
-      <div className="flex-1 overflow-y-auto lanos-scroll px-4 pt-3 pb-6">
+      <div className="flex-1 overflow-y-auto lanos-scroll px-4 sm:px-6 lg:px-8 pt-3 lg:pt-7 pb-8">
+        <div className="w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-6 items-start">
+        {/* Left Column: Identity + Stats + Learning Intelligence */}
+        <div>
         {/* User Identity Header matching Figma 05 · Profile */}
         <div className="flex items-center gap-4 mb-5">
           {student.avatarUrl ? (
@@ -316,7 +319,10 @@ export function ProfileScreen({
             </div>
           )}
         </div>
+        </div>
 
+        {/* Right Column: Preferences + Log out */}
+        <div>
         {/* PREFERENCES Group matching Figma 05 · Profile */}
         <p className="text-[11px] font-semibold uppercase tracking-[0.11em] text-[#767685] mb-2.5 px-1">
           PREFERENCES
@@ -462,12 +468,14 @@ export function ProfileScreen({
             Homepage
           </Link>
         </div>
+        </div>
+        </div>
       </div>
 
-      {/* Interactive Dark Sheet Modal */}
+      {/* Responsive Dark Modal: bottom sheet on mobile, centered dialog on tablet/desktop */}
       {modal && (
-        <div className="absolute inset-0 bg-black/80 backdrop-blur-xs z-30 flex items-end p-3">
-          <div className="w-full max-h-[86%] overflow-y-auto lanos-scroll rounded-3xl bg-[#14141A] border border-[#2A2A36] p-5 space-y-4">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-xs z-50 flex items-end md:items-center justify-center p-3 md:p-6">
+          <div className="w-full max-w-lg max-h-[88dvh] overflow-y-auto lanos-scroll rounded-3xl bg-[#14141A] border border-[#2A2A36] p-5 sm:p-6 space-y-4 shadow-[0_24px_80px_rgba(0,0,0,0.9)]">
             <div className="flex items-center justify-between">
               <h2 className="text-[16px] font-bold text-white">
                 {modal === "board"

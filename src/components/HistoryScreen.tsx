@@ -157,99 +157,129 @@ export function HistoryScreen({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 relative bg-black">
-      <div className="flex-1 overflow-y-auto lanos-scroll px-4 pt-2 pb-24">
-        {/* Bold Title + Clear All control matching Figma 02 · History */}
-        <div className="flex items-center justify-between gap-2 mb-4">
-          <h1 className="text-[28px] font-bold tracking-tight text-white">History</h1>
-
-          {filteredByMode.length > 0 && !confirmClearAll && (
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmKey(null);
-                setConfirmClearAll(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#14141A] border border-[#262632] hover:border-[#DC4545]/60 text-[11.5px] font-medium text-[#A4A4B4] hover:text-[#FF8A8A] transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Clear {modeFilter === "all" ? "all" : modeFilter}</span>
-            </button>
-          )}
-
-          {confirmClearAll && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={clearingAll}
-                onClick={handleClearAll}
-                className="px-3 py-1 rounded-full bg-[#DC4545] hover:bg-[#EB5555] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-              >
-                {clearingAll ? <Loader2 className="w-3 h-3 animate-spin" /> : "Confirm"}
-              </button>
-              <button
-                type="button"
-                disabled={clearingAll}
-                onClick={() => setConfirmClearAll(false)}
-                className="px-2.5 py-1 rounded-full bg-[#1A1A22] border border-[#2C2C38] text-[#B6B6C6] hover:text-white text-[11.5px] cursor-pointer"
-              >
-                Cancel
-              </button>
+      <div className="flex-1 overflow-y-auto lanos-scroll px-4 sm:px-6 lg:px-8 pt-2 lg:pt-6 pb-24 lg:pb-10">
+        <div className="w-full max-w-5xl mx-auto">
+          {/* Bold Title + Desktop Actions + Clear All control */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <h1 className="text-[28px] lg:text-[32px] font-bold tracking-tight text-white">
+                History
+              </h1>
+              <p className="hidden sm:block text-[13px] text-[#7E7E8C] mt-0.5">
+                Resume any thinking challenge, exam, or study note — or remove items anytime
+              </p>
             </div>
-          )}
-        </div>
 
-        {/* Rounded Dark Search Bar matching Figma 02 · History */}
-        <div className="h-[44px] w-full rounded-full bg-[#131317] border border-[#24242D] focus-within:border-[#4D42C7] flex items-center gap-2.5 px-4 mb-3.5 transition-colors">
-          <Search className="w-4 h-4 text-[#7A7A89] shrink-0" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search chats"
-            className="flex-1 bg-transparent text-[14px] text-white placeholder-[#7A7A89] focus:outline-none"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch("")}
-              aria-label="Clear search"
-              className="text-[#7A7A89] hover:text-white cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        {/* Compact Mode Filter Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 mb-4 lanos-scroll">
-          {(
-            [
-              { id: "all", label: "All" },
-              { id: "think", label: "Think" },
-              { id: "exam", label: "Exams" },
-              { id: "study", label: "Notes" },
-            ] as const
-          ).map((chip) => {
-            const active = modeFilter === chip.id;
-            return (
+            <div className="flex items-center gap-2">
               <button
-                key={chip.id}
                 type="button"
-                onClick={() => {
-                  setModeFilter(chip.id);
-                  setConfirmClearAll(false);
-                }}
-                className={`px-3.5 py-1 rounded-full text-[12px] font-medium shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? "bg-[#5848FF] text-white"
-                    : "bg-[#131318] border border-[#24242E] text-[#B8B8C8] hover:border-[#3D3D4E]"
-                }`}
+                onClick={onNewTempThink}
+                title="Start a private Temporary Chat"
+                className="hidden md:inline-flex h-9 px-3.5 rounded-full bg-[#121218] border border-dashed border-[#4D42C7] hover:border-[#7E74FF] text-[#CBC4FF] hover:text-white font-medium text-[12.5px] items-center gap-1.5 cursor-pointer transition-all"
               >
-                {chip.label}
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>Temp chat</span>
               </button>
-            );
-          })}
-        </div>
+
+              <button
+                type="button"
+                onClick={onNewThink}
+                className="hidden md:inline-flex h-9 px-4 rounded-full bg-[#5848FF] hover:bg-[#6A5CFF] text-white font-semibold text-[13px] items-center gap-1.5 cursor-pointer transition-all lanos-purple-glow"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.4} />
+                <span>New chat</span>
+              </button>
+
+              {filteredByMode.length > 0 && !confirmClearAll && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmKey(null);
+                    setConfirmClearAll(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#14141A] border border-[#262632] hover:border-[#DC4545]/60 text-[12px] font-medium text-[#A4A4B4] hover:text-[#FF8A8A] transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear {modeFilter === "all" ? "all" : modeFilter}</span>
+                </button>
+              )}
+
+              {confirmClearAll && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={clearingAll}
+                    onClick={handleClearAll}
+                    className="h-9 px-3.5 rounded-full bg-[#DC4545] hover:bg-[#EB5555] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  >
+                    {clearingAll ? <Loader2 className="w-3 h-3 animate-spin" /> : "Confirm"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingAll}
+                    onClick={() => setConfirmClearAll(false)}
+                    className="h-9 px-3 rounded-full bg-[#1A1A22] border border-[#2C2C38] text-[#B6B6C6] hover:text-white text-[12px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Search + Filter Row (stacked on mobile, inline on tablet/desktop) */}
+          <div className="flex flex-col md:flex-row md:items-center gap-3 mb-5">
+            <div className="h-[44px] flex-1 rounded-full bg-[#131317] border border-[#24242D] focus-within:border-[#4D42C7] flex items-center gap-2.5 px-4 transition-colors">
+              <Search className="w-4 h-4 text-[#7A7A89] shrink-0" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search chats"
+                className="flex-1 bg-transparent text-[14px] text-white placeholder-[#7A7A89] focus:outline-none"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear search"
+                  className="text-[#7A7A89] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lanos-scroll shrink-0">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "think", label: "Think" },
+                  { id: "exam", label: "Exams" },
+                  { id: "study", label: "Notes" },
+                ] as const
+              ).map((chip) => {
+                const active = modeFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      setModeFilter(chip.id);
+                      setConfirmClearAll(false);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-medium shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? "bg-[#5848FF] text-white"
+                        : "bg-[#131318] border border-[#24242E] text-[#B8B8C8] hover:border-[#3D3D4E]"
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
         {error && (
           <div className="mb-4 rounded-xl bg-[#DC4545]/12 border border-[#DC4545]/40 px-3.5 py-2.5 text-[12.5px] text-[#FF8C8C]">
@@ -277,7 +307,7 @@ export function HistoryScreen({
                 <h2 className="text-[11px] font-semibold tracking-[0.11em] uppercase text-[#767685] px-1">
                   {group.label}
                 </h2>
-                <div className="space-y-2.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
                   {group.items.map((item) => {
                     const key = `${item.mode}-${item.id}`;
                     const isConfirming = confirmKey === key;
@@ -374,10 +404,11 @@ export function HistoryScreen({
             ))}
           </div>
         )}
+        </div>
       </div>
 
-      {/* Floating Bottom-Right Actions matching Figma 02 · History (+ Temporary quick pill) */}
-      <div className="absolute bottom-5 right-4 flex items-center gap-2">
+      {/* Floating Bottom-Right Actions on Mobile (< md) matching Figma 02 · History */}
+      <div className="md:hidden absolute bottom-5 right-4 flex items-center gap-2">
         <button
           type="button"
           onClick={onNewTempThink}

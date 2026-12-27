@@ -220,48 +220,54 @@ export function ThinkScreen({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-black">
-      {/* Subtle Top Utility Strip: Temporary Chat Toggle */}
-      <div className="px-4 pt-1 pb-1.5 flex items-center justify-between gap-2 shrink-0">
-        {sessionIsTemp ? (
-          <div className="flex-1 rounded-full bg-[#5848FF]/14 border border-dashed border-[#7A6CFF]/60 px-3 py-1 flex items-center justify-between gap-2 text-[11.5px] text-[#CFC9FF]">
-            <span className="inline-flex items-center gap-1.5 truncate">
-              <EyeOff className="w-3.5 h-3.5 text-[#A499FF] shrink-0" />
-              <span className="truncate">Temporary Chat · Not saved to History</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => handleToggleTemp(false)}
-              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-white hover:text-[#D5CFFF] shrink-0 cursor-pointer"
-              title="Exit temporary chat"
-            >
-              <X className="w-3.5 h-3.5" />
-              Exit
-            </button>
-          </div>
-        ) : (
-          <div className="w-full flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => handleToggleTemp(true)}
-              title="Start a private Temporary Chat (won't appear in History)"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#101015] border border-dashed border-[#2C2C38] hover:border-[#6A5CFF] text-[11.5px] font-medium text-[#A4A4B6] hover:text-white transition-colors cursor-pointer"
-            >
-              <EyeOff className="w-3.5 h-3.5 text-[#8E82FF]" />
-              <span>Temporary chat</span>
-            </button>
-          </div>
-        )}
+      {/* Subtle Top Utility Strip: Temporary Chat Toggle (responsive max-w-3xl container) */}
+      <div className="px-4 sm:px-6 lg:px-8 pt-1 lg:pt-4 pb-1.5 shrink-0">
+        <div className="w-full max-w-3xl mx-auto flex items-center justify-between gap-2">
+          {sessionIsTemp ? (
+            <div className="flex-1 rounded-full bg-[#5848FF]/14 border border-dashed border-[#7A6CFF]/60 px-3.5 py-1.5 flex items-center justify-between gap-2 text-[12px] text-[#CFC9FF]">
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <EyeOff className="w-3.5 h-3.5 text-[#A499FF] shrink-0" />
+                <span className="truncate">Temporary Chat · Not saved to History</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => handleToggleTemp(false)}
+                className="inline-flex items-center gap-0.5 text-[11.5px] font-semibold text-white hover:text-[#D5CFFF] shrink-0 cursor-pointer"
+                title="Exit temporary chat"
+              >
+                <X className="w-3.5 h-3.5" />
+                Exit
+              </button>
+            </div>
+          ) : (
+            <div className="w-full flex items-center justify-between lg:justify-end">
+              <span className="hidden lg:inline-flex items-center gap-1.5 text-[12px] text-[#78788A] mr-auto">
+                <Sparkles className="w-3.5 h-3.5 text-[#7E72FF]" />
+                <span>Think Mode · Answer always hidden until you reason through it</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => handleToggleTemp(true)}
+                title="Start a private Temporary Chat (won't appear in History)"
+                className="ml-auto lg:ml-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#101015] border border-dashed border-[#2C2C38] hover:border-[#6A5CFF] text-[11.5px] font-medium text-[#A4A4B6] hover:text-white transition-colors cursor-pointer"
+              >
+                <EyeOff className="w-3.5 h-3.5 text-[#8E82FF]" />
+                <span>Temporary chat</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Main Scrollable Content */}
-      <div className="flex-1 overflow-y-auto lanos-scroll px-4">
+      <div className="flex-1 overflow-y-auto lanos-scroll px-4 sm:px-6 lg:px-8">
         {!activeSession ? (
-          /* EXACT FIGMA 01 · HOME LANDING HERO */
-          <div className="h-full min-h-[480px] flex flex-col items-center justify-center relative py-5">
+          /* RESPONSIVE HERO: Clean Figma portrait hero on mobile, spacious centered web hero + 2-col starter cards on desktop */
+          <div className="h-full min-h-[460px] w-full max-w-3xl mx-auto flex flex-col items-center justify-center relative py-6">
             {loadingChallenge ? (
               <div className="flex flex-col items-center gap-4">
                 <LanosMascotSvg className="w-24 h-36 animate-pulse" />
-                <div className="flex items-center gap-2 text-[13px] text-[#A29BFF]">
+                <div className="flex items-center gap-2 text-[13.5px] text-[#A29BFF]">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>
                     {isTemporaryMode
@@ -272,49 +278,54 @@ export function ThinkScreen({
               </div>
             ) : (
               <>
-                <LanosMascotSvg className="w-[126px] h-[182px] animate-lanos-breathe" />
-                <div className="mt-7">
-                  <LanosWordmark className="h-[19px]" />
+                <LanosMascotSvg className="w-[116px] h-[168px] sm:w-[132px] sm:h-[188px] animate-lanos-breathe" />
+                <div className="mt-6">
+                  <LanosWordmark className="h-[19px] sm:h-[22px]" />
                 </div>
 
-                {isTemporaryMode && !showStarters && (
-                  <p className="mt-4 text-[12px] text-[#9A96CC] text-center max-w-[270px] leading-relaxed">
+                {isTemporaryMode && (
+                  <p className="mt-4 text-[12.5px] text-[#9A96CC] text-center max-w-[380px] leading-relaxed">
                     Private thinking session — nothing here is stored in your History or learning
                     logs.
                   </p>
                 )}
 
-                {showStarters && (
-                  <div className="mt-7 w-full max-w-[340px] space-y-2 animate-fadeIn">
-                    <p className="text-[11px] uppercase tracking-[0.12em] text-[#7A7A89] text-center mb-2">
-                      {isTemporaryMode
-                        ? "Try a temporary thinking challenge"
-                        : "Try a thinking challenge"}
-                    </p>
+                {/* Always show clean starter grid on desktop (>= md) or when toggled via '+' on mobile */}
+                <div
+                  className={`mt-8 w-full max-w-2xl space-y-2.5 animate-fadeIn ${
+                    showStarters ? "block" : "hidden md:block"
+                  }`}
+                >
+                  <p className="text-[11px] uppercase tracking-[0.14em] text-[#7A7A89] text-center mb-2.5">
+                    {isTemporaryMode
+                      ? "Try a temporary thinking challenge"
+                      : "Try a thinking challenge"}
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                     {STARTER_PROMPTS.map((prompt) => (
                       <button
                         key={prompt}
                         type="button"
                         onClick={() => handleGenerateChallenge(prompt)}
-                        className="w-full text-left px-3.5 py-2.5 rounded-xl bg-[#121216] border border-[#24242D] hover:border-[#5848FF]/70 text-[13px] text-[#D8D8E4] hover:text-white transition-colors cursor-pointer"
+                        className="w-full text-left px-4 py-3 rounded-2xl bg-[#111116] border border-[#24242D] hover:border-[#5848FF]/70 hover:bg-[#15151E] text-[13.5px] text-[#D8D8E4] hover:text-white transition-all cursor-pointer"
                       >
                         {prompt}
                       </button>
                     ))}
                   </div>
-                )}
+                </div>
               </>
             )}
 
             {error && (
-              <div className="mt-5 w-full max-w-[340px] rounded-xl bg-[#DC4545]/12 border border-[#DC4545]/40 px-3.5 py-2.5 text-[12.5px] text-[#FF8C8C] text-center">
+              <div className="mt-5 w-full max-w-md rounded-xl bg-[#DC4545]/12 border border-[#DC4545]/40 px-3.5 py-2.5 text-[12.5px] text-[#FF8C8C] text-center">
                 {error}
               </div>
             )}
           </div>
         ) : (
-          /* ACTIVE THINKING CHALLENGE WORKSPACE */
-          <div className="py-2 pb-5 space-y-3.5">
+          /* ACTIVE THINKING CHALLENGE WORKSPACE (Responsive max-w-3xl) */
+          <div className="w-full max-w-3xl mx-auto py-3 pb-6 space-y-4">
             {/* Top Meta Row */}
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#5848FF]/18 border border-[#5848FF]/30 text-[12px] font-medium text-[#A99FFF]">
@@ -365,8 +376,8 @@ export function ThinkScreen({
               </p>
             </div>
 
-            {/* 4 Option Cards — exact Figma A/B/C/D pill cards */}
-            <div className="space-y-2.5">
+            {/* 4 Option Cards — 1 column on mobile, crisp 2x2 grid on tablet/desktop */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
               {activeSession.options.map((opt) => {
                 const isSelected = selectedOption === opt.id;
                 const isRevealedCorrect =

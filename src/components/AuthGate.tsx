@@ -274,29 +274,113 @@ export function AuthGate({ initialError = null, onAuthenticated }: AuthGateProps
   };
 
   return (
-    <div className="flex-1 flex flex-col px-5 py-5 overflow-y-auto lanos-scroll bg-black">
-      <div className="flex items-center justify-between mb-2">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-[12px] text-[#8A8A9C] hover:text-white transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          LANOS Home
-        </Link>
-        <span className="text-[11px] uppercase tracking-[0.14em] text-[#7E76E8]">
-          All Languages · Ages 6–19
-        </span>
+    <div className="flex-1 flex flex-col lg:grid lg:grid-cols-2 min-h-0 overflow-y-auto lg:overflow-hidden bg-black">
+      {/* Desktop Left Showcase Panel (>= lg) */}
+      <div className="hidden lg:flex flex-col justify-between p-10 xl:p-14 bg-[#050508] border-r border-[#1B1B24] relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full bg-[#5848FF]/14 blur-[110px]"
+        />
+        <div className="relative z-10 flex items-center justify-between">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 text-[13px] text-[#9A9AAE] hover:text-white transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to LANOS Homepage</span>
+          </Link>
+          <span className="px-3 py-1 rounded-full bg-[#5848FF]/15 border border-[#5848FF]/30 text-[11px] uppercase tracking-[0.14em] text-[#B8B0FF]">
+            All Languages · Ages 6–19
+          </span>
+        </div>
+
+        <div className="relative z-10 max-w-lg my-auto py-8 space-y-6">
+          <div className="flex items-center gap-5">
+            <LanosMascotSvg className="w-20 h-28 animate-lanos-breathe shrink-0" />
+            <div className="space-y-2">
+              <LanosWordmark className="h-[22px]" />
+              <p className="text-[12px] uppercase tracking-[0.18em] text-[#8E84FF]">
+                AI for Human Intelligence
+              </p>
+            </div>
+          </div>
+
+          <h1 className="text-[34px] xl:text-[40px] font-semibold tracking-tight leading-[1.15] text-white">
+            Do not think for the student.{" "}
+            <span className="text-[#A59BFF]">Teach the student how to think.</span>
+          </h1>
+
+          <p className="text-[15px] text-[#9C9CAE] leading-relaxed">
+            Every question becomes a structured 4-option reasoning challenge, adaptive examination,
+            or 10-step guided discovery pathway — calibrated precisely to your exact age, school
+            class, and preferred language.
+          </p>
+
+          <div className="grid grid-cols-3 gap-3 pt-2">
+            <div className="rounded-2xl bg-[#0D0D13] border border-[#22222F] p-3.5 space-y-1">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A59BFF]">
+                Think
+              </p>
+              <p className="text-[12px] text-[#C8C8D8] leading-snug">
+                4-option challenges with hidden answers &amp; Socratic hints
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#0D0D13] border border-[#22222F] p-3.5 space-y-1">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A59BFF]">
+                Exam
+              </p>
+              <p className="text-[12px] text-[#C8C8D8] leading-snug">
+                10, 15, or 20Q timed tests &amp; gap diagnostics
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#0D0D13] border border-[#22222F] p-3.5 space-y-1">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A59BFF]">
+                Study
+              </p>
+              <p className="text-[12px] text-[#C8C8D8] leading-snug">
+                10-step pathways that build real understanding
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-10 flex items-center gap-2 text-[12px] text-[#7A7A8E]">
+          <ShieldCheck className="w-4 h-4 text-[#5848FF]" />
+          <span>Supabase Auth · Row-Level Security · GDPR &amp; Under-16 Minor-Safe</span>
+        </div>
       </div>
 
-      <div className="flex flex-col items-center mt-2 mb-5">
-        <LanosMascotSvg className="w-20 h-30 animate-lanos-breathe" />
-        <div className="mt-3">
-          <LanosWordmark className="h-[17px]" />
-        </div>
-        <p className="mt-2.5 text-[12.5px] text-[#8E8E9E] text-center max-w-[295px] leading-relaxed">
-          AI for Human Intelligence — calibrated to your exact age, class, and language.
-        </p>
-      </div>
+      {/* Right Auth Column (Full-screen mobile / Centered card on desktop & tablet) */}
+      <div className="flex-1 flex flex-col lg:items-center lg:justify-center px-5 py-5 sm:px-8 lg:p-10 overflow-y-auto lanos-scroll bg-black">
+        <div className="w-full max-w-[440px] mx-auto flex-1 lg:flex-initial flex flex-col lg:rounded-[28px] lg:bg-[#0A0A0F] lg:border lg:border-[#20202C] lg:p-7 lg:shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+          <div className="flex lg:hidden items-center justify-between mb-2">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-[12px] text-[#8A8A9C] hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              LANOS Home
+            </Link>
+            <span className="text-[11px] uppercase tracking-[0.14em] text-[#7E76E8]">
+              All Languages · Ages 6–19
+            </span>
+          </div>
+
+          <div className="flex flex-col items-center mt-2 mb-5 lg:mt-0">
+            <LanosMascotSvg className="w-20 h-30 lg:w-14 lg:h-20 animate-lanos-breathe" />
+            <div className="mt-3">
+              <LanosWordmark className="h-[17px] lg:h-[15px]" />
+            </div>
+            <p className="mt-2.5 text-[12.5px] text-[#8E8E9E] text-center max-w-[310px] leading-relaxed">
+              {mode === "register"
+                ? "Create your personal LANOS student profile."
+                : mode === "login"
+                ? "Sign in to continue your thinking journey."
+                : mode === "verify_pending"
+                ? "One quick step to activate your account."
+                : "AI for Human Intelligence — calibrated to your exact age, class, and language."}
+            </p>
+          </div>
 
       {error && (
         <div className="mb-3.5 rounded-xl bg-[#DC4545]/12 border border-[#DC4545]/40 px-3.5 py-2.5 text-[12.5px] text-[#FF8888]">
@@ -731,6 +815,8 @@ export function AuthGate({ initialError = null, onAuthenticated }: AuthGateProps
           </form>
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -797,8 +883,9 @@ export function OnboardingCalibration({
   };
 
   return (
-    <div className="flex-1 flex flex-col px-5 py-6 overflow-y-auto lanos-scroll bg-black">
-      <div className="flex flex-col items-center text-center mb-5">
+    <div className="flex-1 flex flex-col items-center justify-center px-5 py-6 sm:px-8 overflow-y-auto lanos-scroll bg-black">
+      <div className="w-full max-w-[480px] rounded-[28px] bg-[#0A0A0F] border border-[#20202C] p-6 sm:p-8 shadow-[0_24px_80px_rgba(0,0,0,0.8)]">
+        <div className="flex flex-col items-center text-center mb-5">
         {student.avatarUrl ? (
           <img
             src={student.avatarUrl}
@@ -956,6 +1043,7 @@ export function OnboardingCalibration({
           )}
         </button>
       </form>
+      </div>
     </div>
   );
 }

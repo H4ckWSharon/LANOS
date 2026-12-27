@@ -221,7 +221,8 @@ export function StudyScreen({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-black">
-      <div className="flex-1 overflow-y-auto lanos-scroll px-4 pt-2 pb-4">
+      <div className="flex-1 overflow-y-auto lanos-scroll px-4 sm:px-6 lg:px-8 pt-2 lg:pt-6 pb-5">
+        <div className="w-full max-w-5xl mx-auto">
         {error && (
           <div className="mb-3 rounded-xl bg-[#DC4545]/12 border border-[#DC4545]/40 px-3.5 py-2.5 text-[12.5px] text-[#FF8C8C]">
             {error}
@@ -276,8 +277,8 @@ export function StudyScreen({
                   <AlertTriangle className="w-3.5 h-3.5 text-[#FBBF24]" />
                   <span>Recommended from your Exams</span>
                 </div>
-                <div className="space-y-2">
-                  {gaps.slice(0, 2).map((gap) => (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {gaps.slice(0, 4).map((gap) => (
                     <button
                       key={gap.id}
                       type="button"
@@ -317,7 +318,7 @@ export function StudyScreen({
                 </p>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
                 {filteredGuides.map((guide) => {
                   const confirming = confirmDeleteId === guide.id;
                   const deleting = deletingId === guide.id;
@@ -398,8 +399,8 @@ export function StudyScreen({
             )}
           </div>
         ) : (
-          /* 10-STEP INTERACTIVE GUIDED STUDY PATHWAY */
-          <div className="space-y-4 pb-3">
+          /* 10-STEP INTERACTIVE GUIDED STUDY PATHWAY (Centered spacious max-w-4xl) */
+          <div className="w-full max-w-4xl mx-auto space-y-4 pb-3">
             {/* Sub-header & Adaptive Tutor Controls (Agent 5) */}
             <div className="flex items-center justify-between gap-2">
               <button
@@ -500,7 +501,7 @@ export function StudyScreen({
               <p className="text-[10.5px] font-semibold uppercase tracking-[0.11em] text-[#8B82FF]">
                 03 · Important Terms
               </p>
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {activeGuide.sections.important_terms.map((item) => (
                   <div
                     key={item.term}
@@ -574,7 +575,7 @@ export function StudyScreen({
                 <BookMarked className="w-3.5 h-3.5" />
                 07 · Examples
               </p>
-              <div className="space-y-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {activeGuide.sections.examples.map((ex, idx) => (
                   <div
                     key={idx}
@@ -593,7 +594,7 @@ export function StudyScreen({
               <p className="text-[10.5px] font-semibold uppercase tracking-[0.11em] text-[#8B82FF]">
                 08 · Practice Activities
               </p>
-              <div className="space-y-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {activeGuide.sections.practice_activities.map((act) => {
                   const revealed = Boolean(openHints[act.id]);
                   return (
@@ -716,7 +717,7 @@ export function StudyScreen({
                 {activeGuide.sections.knowledge_check.question}
               </p>
 
-              <div className="space-y-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {OPTION_KEYS.map((letter) => {
                   const chosen = activeGuide.knowledgeCheckSelected === letter;
                   const passedChosen = chosen && activeGuide.knowledgeCheckPassed;
@@ -765,6 +766,7 @@ export function StudyScreen({
             </section>
           </div>
         )}
+        </div>
       </div>
 
       {/* Shared Bottom ChatBar matching Figma 04 · Notes */}

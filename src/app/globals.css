@@ -31,8 +31,8 @@ body {
 
 /* Sleek dark scrollbars */
 .lanos-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 .lanos-scroll::-webkit-scrollbar-track {
   background: transparent;
@@ -40,6 +40,9 @@ body {
 .lanos-scroll::-webkit-scrollbar-thumb {
   background: #262630;
   border-radius: 9999px;
+}
+.lanos-scroll::-webkit-scrollbar-thumb:hover {
+  background: #3A3A4A;
 }
 
 .lanos-neon-glow {
@@ -66,23 +69,8 @@ body {
   animation: lanosPulseSoft 3.8s ease-in-out infinite;
 }
 
-/* PWA safe-area & standalone edge-to-edge behavior */
+/* PWA safe-area & responsive full-viewport shell */
 .lanos-safe-shell {
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-@media (display-mode: standalone) {
-  .lanos-outer-stage {
-    padding: 0 !important;
-    background-color: #000000 !important;
-  }
-  .lanos-app-frame {
-    width: 100% !important;
-    max-width: 480px !important;
-    height: 100dvh !important;
-    border-radius: 0 !important;
-    border-width: 0 !important;
-    box-shadow: none !important;
-  }
 }

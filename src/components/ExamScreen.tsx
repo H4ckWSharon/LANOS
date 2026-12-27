@@ -169,7 +169,8 @@ export function ExamScreen({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-black">
-      <div className="flex-1 overflow-y-auto lanos-scroll px-4 pt-2 pb-4">
+      <div className="flex-1 overflow-y-auto lanos-scroll px-4 sm:px-6 lg:px-8 pt-2 lg:pt-6 pb-5">
+        <div className="w-full max-w-5xl mx-auto">
         {error && (
           <div className="mb-3 rounded-xl bg-[#DC4545]/12 border border-[#DC4545]/40 px-3.5 py-2.5 text-[12.5px] text-[#FF8C8C]">
             {error}
@@ -200,14 +201,15 @@ export function ExamScreen({
             </p>
           </div>
         ) : activeExam.status === "in_progress" && currentQuestion ? (
-          /* EXACT FIGMA 03 · EXAM ACTIVE VIEW */
-          <div className="space-y-3">
+          /* RESPONSIVE EXAM VIEW: Mobile Figma single-col | Desktop main + right Question Navigator sidebar */
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_270px] gap-4 lg:gap-6 items-start">
+          <div className="space-y-3.5 min-w-0">
             {/* Meta Pill + Countdown Timer Row */}
             <div className="flex items-center justify-between gap-2">
               <span className="px-3.5 py-1 rounded-full bg-[#5848FF]/20 border border-[#5848FF]/30 text-[12px] font-medium text-[#A89EFF] truncate max-w-[60%]">
                 {activeExam.academic_label}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 lg:hidden">
                 <button
                   type="button"
                   onClick={() => setShowNavGrid((s) => !s)}
@@ -316,8 +318,8 @@ export function ExamScreen({
               </h2>
             </div>
 
-            {/* 4 Option Cards (A–D) */}
-            <div className="space-y-2">
+            {/* 4 Option Cards (A–D) — 1 col mobile, 2x2 grid desktop/tablet */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
               {OPTION_KEYS.map((letter) => {
                 const isSelected = answers[currentQuestion.question_id] === letter;
                 return (
@@ -391,6 +393,76 @@ export function ExamScreen({
               )}
             </div>
           </div>
+
+          {/* Always-visible Desktop Right Question Navigator Card (>= lg) */}
+          <aside className="hidden lg:flex flex-col rounded-2xl bg-[#111116] border border-[#24242E] p-4 space-y-4 sticky top-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#808092]">
+                Exam Timer
+              </span>
+              <span
+                className={`px-2.5 py-1 rounded-full border text-[12.5px] font-semibold inline-flex items-center gap-1.5 tabular-nums ${
+                  remainingSeconds === 0
+                    ? "bg-[#F59E0B]/15 border-[#F59E0B]/45 text-[#FBBF24]"
+                    : "bg-[#161620] border-[#292938] text-white"
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5 text-[#9F95FF]" />
+                {remainingSeconds === 0 ? "Time up" : formatTimer(remainingSeconds)}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[12px] text-[#9A9AAE]">
+                <span>Questions</span>
+                <span className="font-semibold text-white">
+                  {answeredCount}/{activeExam.total_questions} answered
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {activeExam.questions.map((q, idx) => {
+                  const isAnswered = Boolean(answers[q.question_id]);
+                  const isCurrent = idx === currentIdx;
+                  return (
+                    <button
+                      key={q.question_id}
+                      type="button"
+                      onClick={() => setCurrentIdx(idx)}
+                      className={`h-8 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
+                        isCurrent
+                          ? "bg-[#5848FF] text-white"
+                          : isAnswered
+                          ? "bg-[#5848FF]/20 border border-[#5848FF]/45 text-[#C5BFFF]"
+                          : "bg-[#191922] border border-[#282834] text-[#8E8E9E] hover:text-white"
+                      }`}
+                    >
+                      {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleSubmitExam}
+              className="w-full h-10 rounded-full bg-[#5848FF] hover:bg-[#6A5CFF] disabled:opacity-60 text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer lanos-purple-glow"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Evaluating…
+                </>
+              ) : (
+                <>
+                  <Send className="w-3.5 h-3.5" />
+                  Submit exam
+                </>
+              )}
+            </button>
+          </aside>
+          </div>
         ) : (
           /* POST-SUBMISSION INTELLIGENT PERFORMANCE ANALYSIS VIEW */
           activeExam.evaluation && (
@@ -408,8 +480,10 @@ export function ExamScreen({
                 </button>
               </div>
 
+              {/* Score Hero + Personalised Plan (2-column on desktop) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* Score Hero Card */}
-              <div className="rounded-2xl bg-[#121216] border border-[#262630] p-4 space-y-3">
+              <div className="rounded-2xl bg-[#121216] border border-[#262630] p-4 sm:p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-[11px] uppercase tracking-[0.11em] text-[#7E7E8C]">
@@ -450,7 +524,7 @@ export function ExamScreen({
               </div>
 
               {/* Personalised Improvement Plan (Agent 8) */}
-              <div className="rounded-2xl bg-[#5848FF]/12 border border-[#5848FF]/40 p-4 space-y-2">
+              <div className="rounded-2xl bg-[#5848FF]/12 border border-[#5848FF]/40 p-4 sm:p-5 space-y-2 flex flex-col justify-center">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.11em] text-[#B3ABFF]">
                   Personalised Improvement Plan
                 </p>
@@ -462,6 +536,10 @@ export function ExamScreen({
                   {activeExam.evaluation.mistake_root_cause}
                 </p>
               </div>
+              </div>
+
+              {/* Concept Breakdown & Knowledge Gaps (2-column on desktop) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
 
               {/* Topic-wise Concept Performance */}
               {activeExam.evaluation.topic_wise_performance.length > 0 && (
@@ -541,6 +619,7 @@ export function ExamScreen({
                   </div>
                 </div>
               )}
+              </div>
 
               {/* Expandable Question-by-Question Review */}
               {activeExam.evaluation.question_reviews.length > 0 && (
@@ -561,7 +640,7 @@ export function ExamScreen({
                   </button>
 
                   {showQuestionReview && (
-                    <div className="px-4 pb-4 space-y-3 border-t border-[#22222B] pt-3">
+                    <div className="px-4 pb-4 grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-[#22222B] pt-3">
                       {activeExam.evaluation.question_reviews.map((rev) => (
                         <div
                           key={rev.question_id}
@@ -603,6 +682,7 @@ export function ExamScreen({
             </div>
           )
         )}
+        </div>
       </div>
 
       {/* Bottom Exam ChatBar with 10 / 15 / 20 Question Selector & Figma Caption */}

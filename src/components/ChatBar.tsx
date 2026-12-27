@@ -113,8 +113,9 @@ export function ChatBar({
   const showArrowIcon = variant === "exam" || hasText;
 
   return (
-    <div className="px-4 pb-3 pt-1.5 shrink-0 bg-gradient-to-t from-black via-black to-black/80">
-      {topSlot && <div className="mb-1.5">{topSlot}</div>}
+    <div className="px-4 sm:px-6 lg:px-8 pb-3 sm:pb-4 pt-1.5 shrink-0 bg-gradient-to-t from-black via-black to-black/80">
+      <div className="w-full max-w-3xl mx-auto">
+        {topSlot && <div className="mb-1.5">{topSlot}</div>}
 
       {voiceUnavailable && (
         <p className="text-center text-[11px] text-[#FBBF24] mb-1.5">
@@ -224,6 +225,7 @@ export function ChatBar({
           </button>
         )}
       </form>
+      </div>
     </div>
   );
 }
